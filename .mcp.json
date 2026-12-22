@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "3do-box": { "type": "http", "url": "http://127.0.0.1:43110/mcp" }
+  }
+}

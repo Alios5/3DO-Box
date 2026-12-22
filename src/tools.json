@@ -1,0 +1,62 @@
+[
+  {
+    "name": "get_references",
+    "description": "Returns the character's reference images (front, side, back) with any warning about their size or framing.",
+    "inputSchema": { "type": "object", "properties": {} },
+    "annotations": { "readOnlyHint": true }
+  },
+  {
+    "name": "measure",
+    "description": "Measures the outline of a reference image. For each row, returns the [left, right] bounds of every separate piece, in units (100 = full height, 0 = axis of the head). Arms that touch the body are measured with it: use x0/x1 to isolate a zone.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "view": { "type": "string", "enum": ["front", "side", "back"] },
+        "y0": { "type": "number", "description": "Lowest row. Default 0." },
+        "y1": { "type": "number", "description": "Highest row. Default 100." },
+        "rows": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Number of rows. Default 21." },
+        "x0": { "type": "number", "description": "Left limit of the zone." },
+        "x1": { "type": "number", "description": "Right limit of the zone." }
+      },
+      "required": ["view"]
+    },
+    "annotations": { "readOnlyHint": true }
+  },
+  {
+    "name": "read_code",
+    "description": "Returns the script of the current character.",
+    "inputSchema": { "type": "object", "properties": {} },
+    "annotations": { "readOnlyHint": true }
+  },
+  {
+    "name": "write_code",
+    "description": "Replaces the character's script, runs it, and returns the match with each reference image. A script that fails is not saved. It is plain JavaScript, with no network or file access, and calls these functions (name and color \"#rrggbb\" are required; segments defaults to 32; mirror: true adds the same shape on the other side of the body):\n- loft({ name, color, slices: [{ y, x = 0, z = 0, rx, rz, power = 2 }], segments, mirror }): stacks horizontal slices, rx is the half width and rz the half depth; a power above 2 gets closer to a box.\n- ellipsoid({ name, color, center: [x, y, z], radius: [rx, ry, rz], segments, mirror })\n- tube({ name, color, points: [[x, y, z, radius], ...], segments, mirror }): a limb with rounded ends, which stick out by the radius.\nVariables, loops and helper functions are fine.",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "code": { "type": "string", "description": "The whole script." } },
+      "required": ["code"]
+    }
+  },
+  {
+    "name": "compare",
+    "description": "Compares the model with one reference image. Returns the match (shared area over total area), the rows that differ most, and a picture: grey where both agree, red where the model is missing, blue where it sticks out.",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "view": { "type": "string", "enum": ["front", "side", "back"] } },
+      "required": ["view"]
+    },
+    "annotations": { "readOnlyHint": true }
+  },
+  {
+    "name": "render",
+    "description": "Returns a picture of the 3D model, without perspective, from any angle.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "yaw": { "type": "number", "description": "Turns around the character, in degrees: 0 front, -90 same profile as the reference, 180 back. Default 30." },
+        "pitch": { "type": "number", "minimum": -89, "maximum": 89, "description": "Height of the camera in degrees: positive looks from above. Default 10." }
+      }
+    },
+    "annotations": { "readOnlyHint": true }
+  }
+]
