@@ -1,9 +1,10 @@
+:root { color-scheme: light dark; }
 html, body, #root { height: 100%; margin: 0; }
-.app { height: 100%; display: grid; grid-template: auto 1fr / 268px minmax(0, 1fr) 268px; background: #12181c; }
-.bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid #263038; }
+.app { height: 100%; display: grid; grid-template: auto 1fr / 268px minmax(0, 1fr) 268px; background: var(--ant-color-bg-layout); letter-spacing: 0.0125em; }
+.bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--ant-color-bg-container); border-bottom: 1px solid var(--ant-color-border-secondary); }
 .bar h1 { font-size: 16px; margin: 0; }
 .bar .status { margin-left: auto; }
-.panel { overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+.panel { background: var(--ant-color-bg-container); overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
 .panel > * { flex-shrink: 0; }
 .panel .ant-upload-wrapper { display: block; }
 .panel .ant-upload-drag, .panel .ant-upload-drag .ant-upload-btn { height: auto; box-sizing: border-box; }
@@ -12,7 +13,7 @@ html, body, #root { height: 100%; margin: 0; }
 .panel h3 { font-size: 13px; font-weight: 500; margin: 0; }
 .view-head { display: flex; justify-content: space-between; align-items: center; min-height: 24px; margin-bottom: 6px; }
 .panel img { display: block; height: 168px; max-width: 100%; margin: 0 auto; object-fit: contain; }
-.stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+.stage { border-inline: 1px solid var(--ant-color-border-secondary); position: relative; min-width: 0; min-height: 0; overflow: hidden; }
 .stage > .canvas { position: absolute; inset: 0; }
 .stage .hint { position: absolute; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center; pointer-events: none; }
 .legend { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }

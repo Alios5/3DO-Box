@@ -4,7 +4,7 @@ import { Application, Color, RenderTexture } from 'pixi.js';
 import type { Part } from './shapes.ts';
 
 const SHOT = 768;
-const BACKGROUND = 0x1d2429;
+const SHOT_BACKGROUND = 0x1d2429;
 const CENTER = { x: 0, y: 50, z: 0 };
 
 let current: { setParts(parts: Part[]): void; shoot(yaw: number, pitch: number): Promise<Blob>; destroy(): void } | null = null;
@@ -12,7 +12,7 @@ export const getViewport = () => current;
 
 export async function createViewport(host: HTMLElement) {
   const app = new Application();
-  await app.init({ resizeTo: host, background: BACKGROUND, antialias: true, autoDensity: true, resolution: devicePixelRatio });
+  await app.init({ resizeTo: host, backgroundAlpha: 0, antialias: true, autoDensity: true, resolution: devicePixelRatio });
   host.appendChild(app.canvas);
 
   const view = new View3D({ autoResize: true, environment: { skyColor: 0xe6eef2, groundColor: 0x59636b, intensity: 0.7 } });
@@ -65,7 +65,7 @@ export async function createViewport(host: HTMLElement) {
       const shot = app.renderer.extract.canvas({ target: film }) as HTMLCanvasElement;
       const picture = new OffscreenCanvas(SHOT, SHOT);
       const context = picture.getContext('2d')!;
-      context.fillStyle = new Color(BACKGROUND).toHex();
+      context.fillStyle = new Color(SHOT_BACKGROUND).toHex();
       context.fillRect(0, 0, SHOT, SHOT);
       context.drawImage(shot, 0, 0, SHOT, SHOT);
       return picture.convertToBlob();
