@@ -88,7 +88,11 @@ const handlers: Record<string, (args: Args) => Promise<Content[]>> = {
   async render(args) {
     const viewport = getViewport();
     if (!viewport || !getProject().parts.length) throw new Error('Aucun modèle : appelle write_code d’abord.');
-    return [await image(await viewport.shoot(number(args, 'yaw') ?? 30, number(args, 'pitch') ?? 10))];
+    const [y0, y1] = [number(args, 'y0') ?? 0, number(args, 'y1') ?? 100];
+    if (!(y1 - y0 >= 1)) throw new Error('"y1" doit dépasser "y0" d’au moins 1.');
+    return [await image(await viewport.shoot({
+      yaw: number(args, 'yaw') ?? 30, pitch: number(args, 'pitch') ?? 10, y0, y1, x: number(args, 'x'), z: number(args, 'z'),
+    }))];
   },
 };
 

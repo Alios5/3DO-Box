@@ -2,7 +2,7 @@
 
 Ce fichier contient tout le contexte du projet, pour le reprendre sur un autre PC ou dans une nouvelle session. À mettre à jour à la fin de chaque phase.
 
-**État au 22 décembre 2026 : phase 1 terminée, phase 2 à commencer.**
+**État au 22 décembre 2026 : phase 1 terminée. Phase 2 : les outils sont prêts, il manque les vraies images du personnage pour la valider.**
 
 ## Le projet
 
@@ -35,7 +35,7 @@ L'idée vient d'[une vidéo publiée sur X](https://x.com/gamemangaanime/status/
 
 1. Les images déposées dans l'app sont détourées et mesurées.
 2. Claude appelle un outil MCP. Rust transmet l'appel à l'interface, où se fait tout le travail, puis renvoie la réponse.
-3. Un personnage est **un script JavaScript** qui appelle `loft`, `ellipsoid` et `tube`. Il tourne dans un worker isolé, sans réseau ni fichiers, arrêté après 10 secondes.
+3. Un personnage est **un script JavaScript** qui appelle `loft`, `ellipsoid`, `tube`, `strand`, `cloth` et `layer`. Il tourne dans un worker isolé, sans réseau ni fichiers, arrêté après 10 secondes.
 4. L'app compare le contour du modèle à chaque image et donne un score. Claude corrige jusqu'à ce que ça corresponde.
 
 Repères : le personnage mesure 100 unités, `y = 0` au sol, `x = 0` et `z = 0` sur l'axe de la tête. Il regarde vers `+z` et sa main gauche est en `+x`. Le profil regarde vers la droite de l'image.
@@ -54,18 +54,20 @@ Le personnage en cours est dans `Documents/3DO-Box`, **hors de ce dépôt** : im
 - [x] Validation : un personnage de test simple, construit par les outils MCP, correspond à 98,9 % de face, 97,9 % de profil et 98,2 % de dos
 
 Pas encore essayé :
-- [ ] La connexion depuis Claude Code : il voit le serveur mais demande d'abord l'accord de l'utilisateur. Les tests ont appelé le MCP avec un petit programme.
+- [x] La connexion depuis Claude Code : elle fonctionne, app ouverte. Après un changement de `tools.json`, il faut relancer l'app, puis ouvrir une nouvelle session Claude Code pour qu'il voie les nouvelles descriptions.
 - [ ] De vraies images de personnage
 - [ ] L'installateur créé par `pnpm tauri build`
 
-### Phase 2 : personnage complet (à faire)
+### Phase 2 : personnage complet (en cours)
 
 - [ ] Partir des vraies images du personnage
-- [ ] `strand` : une mèche de cheveux
-- [ ] `layer` : couches plates posées sur le visage, pour les yeux et la bouche
-- [ ] `cloth` : vêtement séparé du corps, avec une épaisseur
-- [ ] Rendu toon : `ToonMaterial` et `OutlinePass`, dans `@pixi/3d/extras`
-- [ ] Cadrer `render` sur une zone, pour vérifier le visage de près
+- [x] `strand` : une mèche de cheveux
+- [x] `layer` : couches plates posées sur le visage, pour les yeux et la bouche
+- [x] `cloth` : vêtement séparé du corps, avec une épaisseur, des plis et une ouverture devant
+- [x] Rendu toon : `ToonMaterial` et `OutlinePass`, dans `@pixi/3d/extras`
+- [x] Cadrer `render` sur une zone (`y0`, `y1`, `x`, `z`), pour vérifier le visage de près
+
+Essayé avec un personnage inventé de 58 formes, sans image de référence.
 
 *Validée si les vues de face, de profil et de dos correspondent aux images, visage et vêtements compris.*
 
@@ -103,6 +105,10 @@ Décor, son, vidéo, génération des vues manquantes, éditeur 3D manuel, gesti
 - Le score ne juge que le contour. Visage, couleurs et volumes intérieurs se vérifient avec `render`.
 - Un vide entouré par le personnage (main sur la hanche) compte comme plein sur fond uni. Un PNG transparent l'évite.
 - Ne pas importer `pixi.js/unsafe-eval` pour retirer `'unsafe-eval'` de la CSP : ce module ne connaît pas les types ajoutés par PixiJS 3D et le rendu plante. C'est `connect-src` et le worker qui isolent les scripts.
+- Le contour gonfle le modèle le long de ses normales : une arête aux normales séparées laisse un trou. `src/mesh.ts` soude donc toutes les arêtes, avec un petit biseau.
+- Une forme qui s'enfonce dans une autre n'a pas de contour à cet endroit.
+- Les deux lumières totalisent 1, pour que les zones éclairées aient exactement la couleur du script. Les changer fausse les couleurs.
+- `layer` se pose seulement sur l'avant d'une forme (vers `+z`).
 - Le port 43110 est écrit à deux endroits : `src-tauri/src/mcp.rs` et `.mcp.json`.
 
 ## Reprendre sur un autre PC

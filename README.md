@@ -35,6 +35,7 @@ Le personnage est enregistré dans `Documents/3DO-Box`. Chaque version remplacé
 |---|---|
 | `src/silhouette.ts` | Détoure et mesure les images |
 | `src/shapes.ts` | Formes utilisables par un script de personnage |
+| `src/mesh.ts` | Calcul des surfaces : épaisseur, courbes, projection |
 | `src/sandbox.worker.ts` | Exécute le script sans accès au réseau ni aux fichiers |
 | `src/compare.ts` | Compare le modèle aux images |
 | `src/tools.json`, `src/tools.ts` | Outils MCP : description et exécution |

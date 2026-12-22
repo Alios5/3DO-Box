@@ -30,7 +30,7 @@
   },
   {
     "name": "write_code",
-    "description": "Replaces the character's script, runs it, and returns the match with each reference image. A script that fails is not saved. It is plain JavaScript, with no network or file access, and calls these functions (name and color \"#rrggbb\" are required; segments defaults to 32; mirror: true adds the same shape on the other side of the body):\n- loft({ name, color, slices: [{ y, x = 0, z = 0, rx, rz, power = 2 }], segments, mirror }): stacks horizontal slices, rx is the half width and rz the half depth; a power above 2 gets closer to a box.\n- ellipsoid({ name, color, center: [x, y, z], radius: [rx, ry, rz], segments, mirror })\n- tube({ name, color, points: [[x, y, z, radius], ...], segments, mirror }): a limb with rounded ends, which stick out by the radius.\nVariables, loops and helper functions are fine.",
+    "description": "Replaces the character's script, runs it, and returns the match with each reference image. A script that fails is not saved. It is plain JavaScript, with no network or file access, and calls these functions (name and color \"#rrggbb\" are required; segments defaults to 32; mirror: true adds the same shape on the other side of the body):\n- loft({ name, color, slices: [{ y, x = 0, z = 0, rx, rz, power = 2 }], segments, mirror }): stacks horizontal slices, rx is the half width and rz the half depth; a power above 2 gets closer to a box.\n- ellipsoid({ name, color, center: [x, y, z], radius: [rx, ry, rz], segments, mirror })\n- tube({ name, color, points: [[x, y, z, radius], ...], segments, mirror }): a limb with rounded ends, which stick out by the radius.\n- strand({ name, color, points: [[x, y, z, halfWidth], ...], flat = 0.4, around = [0, 80, 0], segments, mirror }): a lock of hair, a smooth curve through a few points. End with halfWidth 0 for a pointed tip. flat is its thickness over its width, and around is the centre of the head, which the ribbon lies against.\n- cloth({ name, color, slices: [{ y, x, z, rx, rz, power, fold = 0 }], folds = 0, open = 0, thickness = 0.6, segments, mirror }): a garment, separate from the body and open at the top and bottom. The slices give its outside. folds is the number of pleats around it and fold their depth at that height; open is the angle in degrees left open at the front (coat, cape). For a sleeve, replace slices with points: [[x, y, z, radius], ...].\n- layer({ name, color, on, center: [x, y], radius: [rx, ry], mirror }): a flat drawing laid on the front of the shape called on, for eyes, mouth, cheeks or patterns. It has no shading, and later layers cover earlier ones. Instead of center and radius, give points: [[x, y], ...] for any outline, or line: [[x, y, halfWidth], ...] for a smooth stroke. It must fit inside that shape as seen from the front.\nVariables, loops and helper functions are fine.",
     "inputSchema": {
       "type": "object",
       "properties": { "code": { "type": "string", "description": "The whole script." } },
@@ -49,12 +49,16 @@
   },
   {
     "name": "render",
-    "description": "Returns a picture of the 3D model, without perspective, from any angle.",
+    "description": "Returns a picture of the 3D model, without perspective, from any angle. Give y0 and y1 to look closely at one zone, such as the face.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "yaw": { "type": "number", "description": "Turns around the character, in degrees: 0 front, -90 same profile as the reference, 180 back. Default 30." },
-        "pitch": { "type": "number", "minimum": -89, "maximum": 89, "description": "Height of the camera in degrees: positive looks from above. Default 10." }
+        "pitch": { "type": "number", "minimum": -89, "maximum": 89, "description": "Height of the camera in degrees: positive looks from above. Default 10." },
+        "y0": { "type": "number", "description": "Bottom of the zone. Default 0." },
+        "y1": { "type": "number", "description": "Top of the zone. Default 100." },
+        "x": { "type": "number", "description": "Centre of the zone, left or right. Default 0." },
+        "z": { "type": "number", "description": "Centre of the zone, back or front. Default 0." }
       }
     },
     "annotations": { "readOnlyHint": true }
