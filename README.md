@@ -2,6 +2,8 @@
 
 Une app de bureau où Claude construit un personnage 3D en code à partir de ses vues de face, de profil et de dos.
 
+Le but, les choix et la suite du projet sont dans [PLAN.md](PLAN.md).
+
 ## Démarrer
 
 ```powershell
