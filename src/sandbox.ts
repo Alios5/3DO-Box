@@ -27,7 +27,7 @@ export async function runCode(code: string, model: Part[] = []): Promise<{ parts
     const { from, surface } = part;
     if (from === undefined || !surface) return part;
     const { bitmap, maps } = model[from].surface ?? {};
-    return { ...part, surface: { ...surface, bitmap, maps } };
+    return { ...part, surface: { ...surface, bitmap: surface.bare ? undefined : bitmap, maps } };
   });
   return { parts: dressed, rig };
 }

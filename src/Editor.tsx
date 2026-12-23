@@ -52,7 +52,7 @@ function SceneOptions() {
 export function Editor({ project, dark }: { project: Project; dark: boolean }) {
   const c = useCommands();
   const prefs = useStore(settings);
-  const { tool, selected, isolated, frame, spin, draft, mode, bone, draftPose, placing, playing, paused, speed } = useStore(ui);
+  const { tool, selected, isolated, frame, spin, draft, mode, bone, draftPose, placing, playing, speaking, paused, speed } = useStore(ui);
   const host = useRef<HTMLDivElement>(null);
   const [problem, setProblem] = useState('');
   const [script, setScript] = useState(false);
@@ -62,7 +62,7 @@ export function Editor({ project, dark }: { project: Project; dark: boolean }) {
   // The points are put in place on the character at rest.
   const posing = mode === 'pose' && rig.bones.length > 0 && !placing;
   const scene: Scene = {
-    parts: source, rest: shown, rig, pose: draftPose ?? pose, posing, playing: (posing && playing && rig.animations[playing]) || null, paused, speed, bone, layers, look, draft, imported: Boolean(project.model), references, selected, isolated, tool, spin, settings: prefs, dark, accent: prefs.accent,
+    parts: source, rest: shown, rig, pose: draftPose ?? pose, posing, playing: (posing && playing && rig.animations[playing]) || null, voice: (posing && project.voices.find((v) => v.name === speaking)) || null, paused, speed, bone, layers, look, draft, imported: Boolean(project.model), references, selected, isolated, tool, spin, settings: prefs, dark, accent: prefs.accent,
   };
   const latest = useRef(scene);
   latest.current = scene;

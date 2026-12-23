@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { App as AntApp } from 'antd';
 import { useEffect, useMemo } from 'react';
-import { CommandsContext, createCommands, handleKey } from './commands.tsx';
+import { CommandsContext, createCommands, handleKey, isSound } from './commands.tsx';
 import { Editor } from './Editor.tsx';
 import { Home } from './Home.tsx';
 import { LAYER_DRAG } from './panels.tsx';
@@ -33,7 +33,7 @@ export function App({ dark }: { dark: boolean }) {
     const onMenu = (e: MouseEvent) => {
       if (!(e.target as HTMLElement).closest('input, textarea')) e.preventDefault();
     };
-    // A model may be dropped anywhere. Any other file dropped beside its place would replace the whole app.
+    // A model or a voice may be dropped anywhere. Any other file dropped beside its place would replace the whole app.
     const onDrag = (e: DragEvent) => {
       // A layer only goes on another layer.
       if (e.dataTransfer?.types.includes(LAYER_DRAG) && !e.defaultPrevented) e.dataTransfer.dropEffect = 'none';
@@ -42,8 +42,10 @@ export function App({ dark }: { dark: boolean }) {
     const onDrop = (e: DragEvent) => {
       e.preventDefault();
       const file = [...(e.dataTransfer?.files ?? [])].find(({ name }) => /\.(glb|gltf|fbx|obj|stl|usdz)$/i.test(name));
-      if (!file) return;
+      const sound = [...(e.dataTransfer?.files ?? [])].find(({ name }) => isSound(name));
+      if (!file && !sound) return;
       e.stopPropagation();
+      if (sound) return void commands.addVoice(sound);
       void commands.importModel(file);
     };
     window.addEventListener('dragover', onDrag);

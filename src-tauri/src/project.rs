@@ -381,6 +381,28 @@ pub async fn export_image(window: WebviewWindow, name: String, data: String) -> 
     Ok(Some(path_text(file.path().to_path_buf())))
 }
 
+/// Saves a sound, given in base64, where the user wants it.
+#[tauri::command]
+pub async fn export_sound(app: AppHandle, window: WebviewWindow, name: String, kind: String, data: String) -> Answer<Option<String>> {
+    if !["wav", "mp3", "ogg", "m4a", "aac", "flac", "webm"].contains(&kind.as_str()) {
+        return Err("Ce format de son n’est pas connu.".into());
+    }
+    let bytes = BASE64_STANDARD.decode(data).map_err(text)?;
+    let folder = home(&app)?.join("Exports");
+    fs::create_dir_all(&folder).map_err(text)?;
+    let picked = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .set_title("Enregistrer la voix")
+        .add_filter("Son", &[&kind])
+        .set_directory(&folder)
+        .set_file_name(format!("{}.{kind}", clean(&name)?))
+        .save_file()
+        .await;
+    let Some(file) = picked else { return Ok(None) };
+    fs::write(file.path(), bytes).map_err(text)?;
+    Ok(Some(path_text(file.path().to_path_buf())))
+}
+
 /// Saves a GLB, given in base64: where the user wants it, or in the exports folder without replacing anything.
 #[tauri::command]
 pub async fn export_model(

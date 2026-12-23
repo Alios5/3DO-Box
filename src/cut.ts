@@ -272,6 +272,161 @@ export function refine<T extends Skinned>(source: T, curve: Curve, detail: numbe
   return mesh;
 }
 
+/** From a colour as displayed to an amount of light. */
+export const linear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+/** How many times each healed point takes the mean of its neighbours, at most. */
+const MAX_ROUNDS = 600;
+/** How many points of its edge give a healed place its form. */
+const EDGE_POINTS = 32;
+
+/** Solves a set of linear equations, each a row that ends with its result. */
+function solve(rows: number[][]): number[] {
+  const n = rows.length;
+  for (let i = 0; i < n; i++) {
+    let best = i;
+    for (let k = i; k < n; k++) if (Math.abs(rows[k][i]) > Math.abs(rows[best][i])) best = k;
+    [rows[i], rows[best]] = [rows[best], rows[i]];
+    if (Math.abs(rows[i][i]) < 1e-9) return Array(n).fill(0);
+    for (let k = 0; k < n; k++) {
+      if (k === i) continue;
+      const f = rows[k][i] / rows[i][i];
+      if (f) for (let c = i; c <= n; c++) rows[k][c] -= f * rows[i][c];
+    }
+  }
+  return rows.map((row, i) => row[n] / row[i]);
+}
+
+/** The smoothest surface through some points: how high it is at any place, seen along `up`. */
+function sheet(points: Vec3[], up: Vec3) {
+  const side = cross(Math.abs(up[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], up);
+  const width = Math.hypot(...side);
+  const u = side.map((v) => v / width) as Vec3;
+  const v = cross(up, u);
+  const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const bend = (r2: number) => (r2 > 1e-12 ? r2 * Math.log(r2) : 0);
+  const flat = points.map((p) => [dot(p, u), dot(p, v)]);
+  const n = points.length;
+  const rows = flat.map(([a, b], i) => [...flat.map(([c, d]) => bend((a - c) ** 2 + (b - d) ** 2)), 1, a, b, dot(points[i], up)]);
+  for (const k of [0, 1, 2]) rows.push([...flat.map(([a, b]) => [1, a, b][k]), 0, 0, 0, 0]);
+  const w = solve(rows);
+  return (p: Vec3): Vec3 => {
+    const [a, b] = [dot(p, u), dot(p, v)];
+    const height = flat.reduce((sum, [c, d], i) => sum + w[i] * bend((a - c) ** 2 + (b - d) ** 2), w[n] + w[n + 1] * a + w[n + 2] * b);
+    const rise = height - dot(p, up);
+    return p.map((c, k) => c + up[k] * rise) as Vec3;
+  };
+}
+
+/**
+ * Takes a drawing off a surface, such as the eyes or the mouth of a face: where `marks` is positive, the skin
+ * around comes and meets, with its colours and its form. The image cannot be changed for one shape alone, so
+ * its colours go to the points of the surface instead, which has to be fine enough for them.
+ */
+export function heal<T extends Skinned>(source: T, marks: Curve, detail: number): T {
+  const mesh = refine(source, () => 0, detail);
+  const { positions: p, normals, indices, surface } = mesh;
+  const count = p.length / 3;
+  const first = weld(p);
+  const hidden = Uint8Array.from({ length: count }, (_, i) => (marks(p[first[i] * 3], p[first[i] * 3 + 1], p[first[i] * 3 + 2]) > 0 ? 1 : 0));
+  if (!hidden.includes(0)) throw new Error('"heal" couvre toute la forme : il faut un peu de peau autour.');
+  const near = new Map<number, Set<number>>();
+  for (let t = 0; t < indices.length; t++) {
+    const [a, b] = [first[indices[t]], first[indices[t % 3 === 2 ? t - 2 : t + 1]]];
+    for (const [from, to] of [[a, b], [b, a]]) {
+      if (!hidden[from]) continue;
+      if (!near.has(from)) near.set(from, new Set());
+      near.get(from)!.add(to);
+    }
+  }
+  const around = new Map([...near].map(([i, list]) => [i, Uint32Array.from(list)]));
+
+  /** Values that come in from the edge, one row of points at a time, then even out. */
+  const spread = (values: Float32Array, size: number, width: number) => {
+    const known = Uint8Array.from(hidden, (v) => 1 - v);
+    let left = [...around.keys()];
+    while (left.length) {
+      const found = left.filter((i) => around.get(i)!.some((n) => known[n]));
+      if (!found.length) break;
+      const means = found.map((i) => {
+        const from = around.get(i)!.filter((n) => known[n]);
+        return Array.from({ length: width }, (_, k) => from.reduce((sum, n) => sum + values[n * size + k], 0) / from.length);
+      });
+      found.forEach((i, at) => {
+        values.set(means[at], i * size);
+        known[i] = 1;
+      });
+      left = left.filter((i) => !known[i]);
+    }
+    const list = [...around].filter(([i]) => known[i]);
+    for (let round = 0, change = 1; round < MAX_ROUNDS && change > 1e-4; round++) {
+      change = 0;
+      for (const [i, from] of list) for (let k = 0; k < width; k++) {
+        let sum = 0;
+        for (let n = 0; n < from.length; n++) sum += values[from[n] * size + k];
+        // A step a little too long gets there much sooner.
+        const step = (sum / from.length - values[i * size + k]) * 1.7;
+        values[i * size + k] += step;
+        change = Math.max(change, Math.abs(step));
+      }
+    }
+    for (let i = 0; i < count; i++) if (hidden[i] && first[i] !== i) values.copyWithin(i * size, first[i] * size, first[i] * size + width);
+  };
+
+  // The form: each place gets the smoothest surface that passes through its edge.
+  const [positions, facing] = [p.slice(), normals.slice()];
+  const waiting = new Set(around.keys());
+  for (const start of around.keys()) {
+    if (!waiting.delete(start)) continue;
+    const place = [start];
+    const edge = new Set<number>();
+    for (const i of place) for (const n of around.get(i)!) {
+      if (!hidden[n]) edge.add(n);
+      else if (waiting.delete(n)) place.push(n);
+    }
+    const ring = [...edge];
+    if (ring.length < 6) continue;
+    const up: Vec3 = [0, 0, 0];
+    for (const i of ring) for (let k = 0; k < 3; k++) up[k] += normals[i * 3 + k];
+    const length = Math.hypot(...up);
+    if (length < 1e-6) continue;
+    const direction = up.map((v) => v / length) as Vec3;
+    // Taken in order around the place, for the ones that are kept to be spread along its edge.
+    const at = (i: number): Vec3 => [p[i * 3], p[i * 3 + 1], p[i * 3 + 2]];
+    const middle = [0, 1, 2].map((k) => ring.reduce((sum, i) => sum + p[i * 3 + k], 0) / ring.length) as Vec3;
+    const from = sub(at(ring[0]), middle);
+    const across = cross(direction, from);
+    const angle = (i: number) => { const d = sub(at(i), middle); return Math.atan2(d[0] * across[0] + d[1] * across[1] + d[2] * across[2], d[0] * from[0] + d[1] * from[1] + d[2] * from[2]); };
+    const sorted = ring.map((i) => [angle(i), i]).sort((a, b) => a[0] - b[0]);
+    const step = Math.max(1, sorted.length / EDGE_POINTS);
+    // The skin also arrives with its slope: a second point is taken a little further out, the way it faces.
+    const kept = Array.from({ length: Math.floor(sorted.length / step) }, (_, i) => sorted[Math.floor(i * step)][1]).flatMap((i) => {
+      const n = [0, 1, 2].map((k) => normals[i * 3 + k]);
+      const out = sub(at(i), middle);
+      const slope = (out[0] * n[0] + out[1] * n[1] + out[2] * n[2]) / (n[0] ** 2 + n[1] ** 2 + n[2] ** 2 || 1);
+      return [at(i), at(i).map((v, k) => v + (out[k] - n[k] * slope) * 0.25) as Vec3];
+    });
+    const lay = sheet(kept, direction);
+    for (const i of place) positions.set(lay(at(i)), i * 3);
+  }
+  for (let i = 0; i < count; i++) if (hidden[i] && first[i] !== i) positions.copyWithin(i * 3, first[i] * 3, first[i] * 3 + 3);
+  spread(facing, 3, 3);
+  for (let i = 0; i < count; i++) if (hidden[i]) {
+    const length = Math.hypot(facing[i * 3], facing[i * 3 + 1], facing[i * 3 + 2]) || 1;
+    for (let k = 0; k < 3; k++) facing[i * 3 + k] /= length;
+  }
+  const healed = { ...mesh, positions, normals: facing };
+  if (!surface) return healed;
+
+  const plain = { color: '#ffffff', surface: { ...surface, tint: '#ffffff', colors: undefined } };
+  const colors = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    colorAt(plain, i).forEach((v, k) => (colors[i * 4 + k] = linear(v) * (surface.colors ? surface.colors[i * 4 + k] : 1)));
+    colors[i * 4 + 3] = surface.colors ? surface.colors[i * 4 + 3] : 1;
+  }
+  spread(colors, 4, 3);
+  return { ...healed, surface: { ...surface, colors, pixels: undefined, bare: true } };
+}
+
 /** Cuts along a plane or a curve, straight through the triangles, and keeps one side. */
 export function clip<T extends Skinned>(source: T, side: Plane | Curve): T {
   const { positions: p, indices } = source;

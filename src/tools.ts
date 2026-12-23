@@ -8,10 +8,11 @@ import { colorOf, countOpenEdges, pick, piecesOf } from './cut.ts';
 import { originOf, styleOf, tidyLook, type Look, type Material } from './look.ts';
 import { boundsOf } from './mesh.ts';
 import { dataUrl, trianglesOf, type Model } from './model.ts';
-import { curling, limbOf, lowest, poseAt, spelled, tidyPose, type Animation, type Pose, type Turn } from './rig.ts';
+import { curling, drawingsOf, limbOf, lowest, poseAt, spelled, tidyPose, type Animation, type Pose, type Written } from './rig.ts';
 import { ui } from './settings.ts';
 import { measure, VIEWS, type ViewName } from './silhouette.ts';
 import { getViewport } from './viewport.ts';
+import { canSpeak, spoken } from './voice.ts';
 
 type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
 type Args = Record<string, unknown>;
@@ -81,36 +82,54 @@ function animationOf(name: unknown): Animation {
   return animations[name];
 }
 
+/** A voice as a movement of the character. */
+function voiceOf(name: unknown): Animation {
+  const { voices, parts, rig } = openedProject();
+  const voice = voices.find((v) => v.name === name);
+  if (!voice) throw new Error(`Aucune voix "${name}". Il y a : ${voices.map((v) => v.name).join(', ') || 'aucune'}.`);
+  if (!canSpeak(drawingsOf(parts))) throw new Error('Ce personnage n’a pas de bouche qui bouge : il lui faut l’expression "bouche A", et de préférence "bouche É", "bouche O", "bouche F" et "bouche fermée".');
+  return spoken(voice, drawingsOf(parts), rig.animations);
+}
+
 /** A pose given to a tool: the name of one from the script, or the bones themselves. */
 function poseOf(value: unknown): Pose {
-  const { rig: { bones, poses } } = openedProject();
+  const { rig: { bones, poses }, parts } = openedProject();
   if (!bones.length) throw new Error('Ce personnage n’a pas de squelette : le script doit appeler bone.');
   if (typeof value === 'string') {
     if (!Object.hasOwn(poses, value)) throw new Error(`Aucune pose "${value}". Le script connaît : ${Object.keys(poses).join(', ') || 'aucune'}.`);
     return poses[value];
   }
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('"pose" est le nom d’une pose du script, ou { "nom de l’os": { turn, move, reach } }.');
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('"pose" est le nom d’une pose du script, ou { "nom de l’os": { turn, move, reach }, "nom d’une expression": 0 à 1 }.');
   // A mistake is told rather than ignored.
-  for (const [id, turn] of Object.entries(value as Record<string, Turn>)) {
+  const faces = drawingsOf(parts);
+  for (const [id, turn] of Object.entries(value as Written)) {
+    if (faces.includes(id)) {
+      if (typeof turn !== 'number' || !(turn >= 0 && turn <= 1)) throw new Error(`${id} : une expression va de 0 à 1.`);
+      continue;
+    }
     const index = bones.findIndex((b) => b.id === id);
-    if (index < 0) throw new Error(`Aucun os "${id}". Il y a : ${bones.map((b) => b.id).join(', ')}.`);
+    if (index < 0) throw new Error(`Aucun os "${id}". Il y a : ${bones.map((b) => b.id).join(', ')}.${faces.length ? ` Expressions du visage : ${faces.join(', ')}.` : ''}`);
+    if (typeof turn === 'number') throw new Error(`${id} : un os attend { turn, move, reach }.`);
     const wrong = Object.entries(turn ?? {}).filter(([key, v]) => (key === 'steady' ? typeof v !== 'boolean' : key === 'curl' ? !Number.isFinite(v) : !TURNS.includes(key) || !Array.isArray(v) || v.length !== 3 || !v.every(Number.isFinite)));
     if (wrong.length) throw new Error(`${id} : ${wrong.map(([key]) => key).join(', ')} : seulement turn, move, reach et pole, qui valent [x, y, z], steady, vrai ou faux, et curl, un nombre de 0 à 1.`);
     if (turn?.curl !== undefined && !curling(bones, index).length) throw new Error(`${id} : "curl" ferme une main ou un doigt qui a ses os.`);
     if (turn?.reach && !limbOf(bones, index)) throw new Error(`${id} : "reach" demande deux os à plier avant lui, sans compter le premier os.`);
   }
-  return tidyPose(spelled(bones, value as Pose));
+  return tidyPose(spelled(bones, value as Written));
 }
 
 /** The skeleton, and how the user left it. */
 function skeleton(): string {
-  const { rig: { bones, poses, animations }, pose } = openedProject();
+  const { rig: { bones, poses, animations }, pose, voices, parts } = openedProject();
   if (!bones.length) return '';
-  const rows = Object.entries(pose).map(([id, turn]) => `- ${id}: ${Object.entries(turn).map(([key, v]) => `${key} [${v.join(', ')}]`).join(', ')}`);
+  const rows = Object.entries(pose).map(([id, turn]) => `- ${id}: ${Object.entries(turn).map(([key, v]) => Array.isArray(v) ? `${key} [${v.join(', ')}]` : `${key} ${v}`).join(', ')}`);
+  const faces = drawingsOf(parts);
   return [
     `Skeleton, ${bones.length} bones: ${bones.map((b) => b.id).join(', ')}.`,
+    faces.length && `Expressions of the face, from 0 to 1 in a pose: ${faces.join(', ')}.`,
     Object.keys(poses).length && `Poses of the script: ${Object.keys(poses).join(', ')}.`,
     Object.keys(animations).length && `Animations of the script: ${Object.entries(animations).map(([name, a]) => `${name} (${a.duration} s${a.loop ? ', loops' : ''})`).join(', ')}.`,
+    voices.length && `Voices that the user gave it, which move the mouth by themselves: ${voices.map((v) => `${v.name} (${v.duration.toFixed(1)} s${v.with ? `, with ${v.with}` : ''})`).join(', ')}.`,
     rows.length ? `The user left it in this pose:\n${rows.join('\n')}` : 'The user left it at rest.',
   ].filter(Boolean).join('\n');
 }
@@ -230,7 +249,7 @@ const handlers: Record<string, (args: Args) => Promise<Content[]>> = {
     // The user sees it at once. An animation plays without touching the pose they left.
     const playing = animation === undefined || animation === null ? null : (animationOf(animation), animation as string);
     if (!playing) setPose(pose === null || pose === undefined ? {} : poseOf(pose));
-    ui.set({ mode: 'pose', tool: 'rotate', selected: [], isolated: null, bone: null, playing, paused: false });
+    ui.set({ mode: 'pose', tool: 'rotate', selected: [], isolated: null, bone: null, playing, speaking: null, paused: false });
     return [text(skeleton())];
   },
   async export() {
@@ -252,7 +271,7 @@ const handlers: Record<string, (args: Args) => Promise<Content[]>> = {
     if (!viewport) throw new Error('La vue 3D n’a pas démarré.');
     const [y0, y1] = [number(args, 'y0') ?? 0, number(args, 'y1') ?? 100];
     if (!(y1 - y0 >= 1)) throw new Error('"y1" doit dépasser "y0" d’au moins 1.');
-    const { only, pose, animation } = args;
+    const { only, pose, animation, voice } = args;
     if (only !== undefined && !(Array.isArray(only) && only.length)) throw new Error('"only" est une liste de noms de formes.');
     const missing = (only as string[] | undefined)?.filter((id) => !openedProject().parts.some((p) => p.id === id));
     if (missing?.length) throw new Error(`Aucune forme ne porte ce nom : ${missing.join(', ')}.`);
@@ -260,9 +279,10 @@ const handlers: Record<string, (args: Args) => Promise<Content[]>> = {
       only: only as string[] | undefined,
       yaw: number(args, 'yaw') ?? 30, pitch: number(args, 'pitch') ?? 10, y0, y1, x: number(args, 'x'), z: number(args, 'z'),
     };
-    if (animation === undefined || animation === null) return [await image(await viewport.shoot({ ...shot, pose: pose === undefined || pose === null ? undefined : poseOf(pose) }))];
+    const said = voice !== undefined && voice !== null;
+    if (!said && (animation === undefined || animation === null)) return [await image(await viewport.shoot({ ...shot, pose: pose === undefined || pose === null ? undefined : poseOf(pose) }))];
 
-    const move = animationOf(animation);
+    const move = said ? voiceOf(voice) : animationOf(animation);
     const time = number(args, 'time');
     if (time !== undefined) return [await image(await viewport.shoot({ ...shot, pose: poseAt(move, time * move.duration) }))];
     const frames = number(args, 'frames') ?? 8;
@@ -279,7 +299,7 @@ const handlers: Record<string, (args: Args) => Promise<Content[]>> = {
     const { layers, parts, rig: { bones } } = openedProject();
     const low = lowest(parts.filter((p) => !p.on && !layers[p.id]?.hidden), bones, poses);
     return [
-      text(`${animation}, ${move.duration} s, from left to right then down. Lowest point at each moment (0 is the ground):\n${times.map((t, i) => `t=${t.toFixed(2)}: ${low[i].toFixed(2)}`).join(', ')}`),
+      text(`${said ? voice : animation}, ${move.duration} s, from left to right then down. Lowest point at each moment (0 is the ground):\n${times.map((t, i) => `t=${t.toFixed(2)}: ${low[i].toFixed(2)}`).join(', ')}`),
       await image(sheet),
     ];
   },

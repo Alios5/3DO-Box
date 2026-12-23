@@ -163,3 +163,13 @@ test('the app writes one line in the script, and changes that same line afterwar
   assert.deepEqual(run(moved).right.elbow, [-19, 55, 1]);
   assert.match(withSkeleton('', markers), /^\/\/ Squelette automatique/);
 });
+
+test('gives a script the place of a joint, wherever the user puts it', () => {
+  for (const y of [6, 7.5]) {
+    const { api } = createShapes();
+    assert.throws(() => api.joint('pied gauche'), /aucun os/);
+    api.skeleton({ chin: [0, 63, 0], groin: [0, 28, 0], left: { shoulder: [8, 55, 0], elbow: [18, 55, 0], wrist: [27, 55, 0], knee: [6, 18, 0], ankle: [6, y, 0.5] } });
+    assert.deepEqual(api.joint('pied gauche'), [6, y, 0.5]);
+    assert.equal(api.joint('pied droit')[0], -6);
+  }
+});

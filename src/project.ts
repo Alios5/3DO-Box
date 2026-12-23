@@ -5,7 +5,7 @@ import type { HandKind } from './fingers.ts';
 import { compare, type Comparison } from './compare.ts';
 import { tidyLook, type Light, type Look, type Material, type Style } from './look.ts';
 import { bytesOf, dataUrl, loadModel, turned, type Model } from './model.ts';
-import { mirroredPose, NO_RIG, solved, tidyPose, type Markers, type Pose, type Rig, type Turn } from './rig.ts';
+import { drawingsOf, mirroredPose, NO_RIG, solved, tidyPose, type Markers, type Pose, type Rig, type Turn } from './rig.ts';
 import { runCode } from './sandbox.ts';
 import { EMPTY, parse, remember, serialize, type Version } from './saved.ts';
 import { settings, ui } from './settings.ts';
@@ -13,6 +13,7 @@ import type { Part } from './shapes.ts';
 import { extractMask, silhouette, VIEWS, type Silhouette, type ViewName } from './silhouette.ts';
 import { createStore } from './store.ts';
 import { getViewport } from './viewport.ts';
+import type { Voice } from './voice.ts';
 
 export const VIEW_LABELS: Record<ViewName, string> = { front: 'Face', side: 'Profil', back: 'Dos' };
 const MAX_SIDE = 4096;
@@ -49,6 +50,8 @@ export interface Project {
   rig: Rig;
   /** How the user left the skeleton. The shapes above are always at rest. */
   pose: Pose;
+  /** What the character can say. */
+  voices: Voice[];
   /** All shapes before the user's changes: those of the model, then those of the script. */
   source: Part[];
   /** The user's changes on top of them. */
@@ -83,7 +86,7 @@ export function openedProject(): Project {
   return project;
 }
 
-type Snapshot = Pick<Project, 'model' | 'code' | 'script' | 'rig' | 'pose' | 'layers' | 'look'>;
+type Snapshot = Pick<Project, 'model' | 'code' | 'script' | 'rig' | 'pose' | 'voices' | 'layers' | 'look'>;
 let past: Snapshot[] = [];
 let future: Snapshot[] = [];
 let sessions = 0;
@@ -113,9 +116,10 @@ function commit(next: Partial<Project>) {
   if (merged.model !== project.model || merged.script !== project.script) merged.source = gather(merged.model, merged.script);
   if (merged.source !== project.source || merged.layers !== project.layers) merged.parts = adjust(merged.source, merged.layers);
   projects.set({ project: { ...merged, save: 'dirty', undo: past.length, redo: future.length } });
-  const { selected, isolated, bone, playing } = ui.get();
+  const { selected, isolated, bone, playing, speaking } = ui.get();
   if (bone && !merged.rig.bones.some((b) => b.id === bone)) ui.set({ bone: null });
   if (playing && !merged.rig.animations[playing]) ui.set({ playing: null });
+  if (speaking && !merged.voices.some((v) => v.name === speaking)) ui.set({ speaking: null });
   const ids = new Set(merged.parts.map((p) => p.id));
   const exists = (id: string) => ids.has(id);
   if (!selected.every(exists)) ui.set({ selected: selected.filter(exists) });
@@ -125,8 +129,8 @@ function commit(next: Partial<Project>) {
 }
 
 function snapshot(): Snapshot {
-  const { model, code, script, rig, pose, layers, look } = openedProject();
-  return { model, code, script, rig, pose, layers, look };
+  const { model, code, script, rig, pose, voices, layers, look } = openedProject();
+  return { model, code, script, rig, pose, voices, layers, look };
 }
 function commitUndoable(next: Partial<Project>) {
   past = [...past, snapshot()].slice(-MAX_UNDO);
@@ -211,7 +215,7 @@ function scheduleSave() {
 }
 
 async function content(): Promise<string> {
-  const { parts, references, model, look, code, pose, layers, versions } = openedProject();
+  const { parts, references, model, look, code, pose, voices, layers, versions } = openedProject();
   const dress = dressOf(look, layers);
   if (pictured.parts !== parts || pictured.dress !== dress) {
     const viewport = getViewport();
@@ -228,6 +232,7 @@ async function content(): Promise<string> {
     model: model && { name: model.name, turn: model.turn, data: model.data },
     look, code, layers, versions,
     ...(Object.keys(pose).length > 0 && { pose }),
+    ...(voices.length > 0 && { voices }),
   });
 }
 
@@ -273,7 +278,7 @@ export async function closeProject() {
   clearTimeout(timer);
   for (const m of Object.values(getProject()?.matches ?? {})) URL.revokeObjectURL(m.url);
   projects.set({ project: null });
-  ui.set({ selected: [], isolated: null, frame: null, spin: false, tool: 'select', mode: 'model', bone: null, draftPose: null, placing: null, playing: null });
+  ui.set({ selected: [], isolated: null, frame: null, spin: false, tool: 'select', mode: 'model', bone: null, draftPose: null, placing: null, playing: null, speaking: null });
 }
 
 export async function openProject(path: string) {
@@ -318,7 +323,7 @@ export async function openProject(path: string) {
   pictured = incomplete ? {} : { parts, dress: dressOf(look, saved.layers), thumbnail: saved.thumbnail };
   projects.set({
     project: {
-      session: ++sessions, path, name: nameOf(path), references, model, look, code: saved.code, script, rig, pose: saved.pose ?? {}, source, layers: saved.layers, parts,
+      session: ++sessions, path, name: nameOf(path), references, model, look, code: saved.code, script, rig, pose: saved.pose ?? {}, voices: saved.voices ?? [], source, layers: saved.layers, parts,
       matches: {}, versions: saved.versions, problems, save: incomplete ? 'dirty' : 'saved', undo: 0, redo: 0,
     },
   });
@@ -419,7 +424,8 @@ export async function setCode(code: string, forget = false): Promise<string[]> {
       lost = Object.keys(layers).filter((id) => !ids.has(id) && !imported.has(id));
       const present = Object.fromEntries(Object.entries(layers).filter(([id]) => imported.has(id) || ids.has(id)));
       const kept = forget ? change(present, Object.keys(present).filter((id) => !imported.has(id)), ({ parent }) => ({ parent })) : present;
-      const posed = Object.fromEntries(Object.entries(pose).filter(([id]) => rig.bones.some((b) => b.id === id)));
+      const faces = drawingsOf(script);
+      const posed = Object.fromEntries(Object.entries(pose).filter(([id]) => faces.includes(id) || rig.bones.some((b) => b.id === id)));
       commitUndoable({ code, script, rig, pose: posed, layers: kept, versions: remember(versions, code, Date.now()), problems: [] });
     },
   );
@@ -550,6 +556,23 @@ export function setBone(id: string, edit: Turn | null) {
   const { pose } = openedProject();
   setPose({ ...pose, [id]: edit ? { ...pose[id], ...edit } : {} });
 }
+
+/** Keeps a voice, under a name that no other one has, and gives that name. */
+export function addVoice(voice: Voice): string {
+  const { voices } = openedProject();
+  let { name } = voice;
+  for (let n = 2; voices.some((v) => v.name === name); n++) name = `${voice.name} ${n}`;
+  commitUndoable({ voices: [...voices, { ...voice, name }] });
+  return name;
+}
+export const removeVoice = (name: string) => commitUndoable({ voices: openedProject().voices.filter((v) => v.name !== name) });
+/** Chooses the animation that goes with a voice, or none. */
+export const setVoiceWith = (name: string, animation?: string) =>
+  commitUndoable({ voices: openedProject().voices.map((v) => (v.name === name ? { ...v, with: animation } : v)) });
+
+/** Makes a voice younger, from 0 to 100. */
+export const setVoiceYoung = (name: string, young: number) =>
+  commitUndoable({ voices: openedProject().voices.map((v) => (v.name === name ? { ...v, young: young > 0 ? young : undefined } : v)) });
 
 export function mirrorPose() {
   const { rig, pose } = openedProject();

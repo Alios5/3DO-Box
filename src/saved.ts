@@ -4,16 +4,20 @@ import { tidyLook, type Look } from './look.ts';
 import type { Vec3 } from './mesh.ts';
 import { tidyPose, type Pose } from './rig.ts';
 import { VIEWS, type ViewName } from './silhouette.ts';
+import { SHAPES, type Mouth, type Voice } from './voice.ts';
 
 const FORMAT = '3do-box';
 /**
  * The oldest version of the app that would not lose anything when saving: 2 knows imported models,
- * 3 knows materials and light, 4 knows poses, 5 knows shapes put under others.
+ * 3 knows materials and light, 4 knows poses, 5 knows shapes put under others,
+ * 6 knows voices.
  */
-const VERSION = 5;
-const versionOf = ({ model, look, layers, pose }: Saved) =>
-  Object.values(layers).some((a) => a.parent) ? 5 : pose && Object.keys(pose).length ? 4 : look && Object.keys(look).length ? 3 : Object.values(layers).some((a) => a.material) ? 3 : model ? 2 : 1;
+const VERSION = 6;
+const versionOf = ({ model, look, layers, pose, voices }: Saved) =>
+  voices?.length ? 6 : Object.values(layers).some((a) => a.parent) ? 5 : pose && Object.keys(pose).length ? 4 : look && Object.keys(look).length ? 3 : Object.values(layers).some((a) => a.material) ? 3 : model ? 2 : 1;
 const MAX_VERSIONS = 50;
+/** In seconds. */
+export const LONGEST_VOICE = 300;
 
 export interface Version {
   at: number;
@@ -32,6 +36,8 @@ export interface Saved {
   layers: Layers;
   /** How the user left the skeleton. */
   pose?: Pose;
+  /** What the character can say. */
+  voices?: Voice[];
   /** Every script that ran, the latest first. */
   versions: Version[];
 }
@@ -69,6 +75,14 @@ function model(raw: unknown): Saved['model'] {
   return { name: typeof name === 'string' ? name : 'Modèle', turn: [0, 1, 2, 3].includes(turn as number) ? (turn as number) : 0, data };
 }
 
+function voice(raw: unknown): Voice[] {
+  if (!isObject(raw) || typeof raw.name !== 'string' || typeof raw.data !== 'string' || !/^data:audio\/[\w.+-]+;base64,/.test(raw.data)) return [];
+  const { name, data, duration, mouth } = raw;
+  if (typeof duration !== 'number' || !(duration > 0 && duration <= LONGEST_VOICE) || !isObject(mouth)) return [];
+  const moments = (v: unknown) => (Array.isArray(v) ? v.slice(0, LONGEST_VOICE * 31).map((n) => (Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 0)) : []);
+  return [{ name, data, duration, mouth: Object.fromEntries(SHAPES.map((s) => [s, moments(mouth[s])])) as Mouth, ...(Number.isFinite(raw.young) && (raw.young as number) > 0 && { young: Math.min(100, raw.young as number) }), ...(typeof raw.with === 'string' && { with: raw.with }) }];
+}
+
 /** The file may come from someone else: anything unexpected is left out. */
 export function parse(text: string): Saved {
   let raw: unknown;
@@ -84,6 +98,7 @@ export function parse(text: string): Saved {
   const imported = model(raw.model);
   const look = tidyLook(raw.look);
   const pose = tidyPose(raw.pose);
+  const voices = Array.isArray(raw.voices) ? raw.voices.flatMap(voice).filter((v, i, all) => all.findIndex((o) => o.name === v.name) === i) : [];
   const images = isObject(raw.references) ? raw.references : {};
   const layers = isObject(raw.layers) ? raw.layers : {};
   const versions = Array.isArray(raw.versions) ? raw.versions : [];
@@ -96,6 +111,7 @@ export function parse(text: string): Saved {
     ...(imported && { model: imported }),
     ...(Object.keys(look).length > 0 && { look }),
     ...(Object.keys(pose).length > 0 && { pose }),
+    ...(voices.length > 0 && { voices }),
     code: typeof raw.code === 'string' ? raw.code : '',
     layers: change({}, Object.keys(layers), (_, id) => adjustment(layers[id])),
     versions: versions.filter((v): v is Version => isObject(v) && Number.isFinite(v.at) && typeof v.code === 'string').slice(0, MAX_VERSIONS),

@@ -2,7 +2,7 @@
 
 Ce fichier contient tout le contexte du projet, pour le reprendre sur un autre PC ou dans une nouvelle session. À mettre à jour à la fin de chaque phase.
 
-**État au 23 décembre 2026 : phases 1, 2 et 2 bis et atelier terminés. « Little Boy », premier vrai personnage, est construit et validé. Un modèle de Tripo est importé, séparé en parties fermées, avec une tenue creuse et un corps dessous : découpage validé dans l'ensemble par l'utilisateur. Le rendu se choisit maintenant, réaliste ou dessin, avec des matières et une lumière réglables : validé par l'utilisateur. Le squelette (phase 3) est posé sur le modèle importé, et animé : une marche et un repos, validés par l'utilisateur. Un squelette automatique, comme celui de Mixamo, se crée maintenant dans l'app en plaçant quelques points, avec des doigts au choix : main entière, pouce et doigts, ou tous les doigts (à valider). L'export en GLB (phase 4) est fait et contrôlé, mais pas encore essayé dans Blender.**
+**État au 23 décembre 2026 : phases 1, 2 et 2 bis et atelier terminés. « Little Boy », premier vrai personnage, est construit et validé. Un modèle de Tripo est importé, séparé en parties fermées, avec une tenue creuse et un corps dessous : découpage validé dans l'ensemble par l'utilisateur. Le rendu se choisit maintenant, réaliste ou dessin, avec des matières et une lumière réglables : validé par l'utilisateur. Le squelette (phase 3) est posé sur le modèle importé, et animé : une marche et un repos, validés par l'utilisateur. Un squelette automatique, comme celui de Mixamo, se crée maintenant dans l'app en plaçant quelques points, avec des doigts au choix : main entière, pouce et doigts, ou tous les doigts (à valider). Le visage s'anime : clignements, regard, sourcils et parole, validés par l'utilisateur ; « boy character 3d model » a reçu lui aussi ce visage et ces animations (à valider). L'export en GLB (phase 4) est fait et contrôlé, mais pas encore essayé dans Blender.**
 
 ## Le projet
 
@@ -39,7 +39,7 @@ Le code est sous licence MIT. Le `README.md` présente l'app à quelqu'un qui ne
 
 1. Les images déposées dans l'app sont détourées et mesurées.
 2. Claude appelle un outil MCP. Rust transmet l'appel à l'interface, où se fait tout le travail, puis renvoie la réponse.
-3. Un personnage est **un script JavaScript** qui appelle `loft`, `ellipsoid`, `tube`, `strand`, `cloth`, `layer`, `take`, `skeleton`, `bone`, `pose` et `animation`. Il tourne dans un worker isolé, sans réseau ni fichiers, arrêté après 10 secondes.
+3. Un personnage est **un script JavaScript** qui appelle `loft`, `ellipsoid`, `tube`, `strand`, `cloth`, `layer`, `take`, `drop`, `skeleton`, `bone`, `joint`, `pose` et `animation`. Il tourne dans un worker isolé, sans réseau ni fichiers, arrêté après 10 secondes.
 4. L'app compare le contour du modèle à chaque image et donne un score. Claude corrige jusqu'à ce que ça corresponde.
 5. L'utilisateur peut régler chaque forme à la main dans la scène. Ses réglages s'ajoutent au script sans le modifier.
 
@@ -66,8 +66,9 @@ Un projet peut contenir **un modèle GLB fait ailleurs**, par exemple avec Tripo
 - Ses formes sont des calques nommés `Modèle importé` ou `Import : …`. Claude les voit avec `render` et `read_code`, qui numérote les morceaux séparés.
 - `take`, dans le script, prend des morceaux du modèle, les coupe selon un plan ou selon une ligne quelconque, ferme les trous ou donne une épaisseur (`src/cut.ts`).
 - Un modèle d'une seule surface, sans couleur, se découpe aussi : `folds` le sépare le long de ses plis (manche et poignet, mèche et crâne) et `cut` trace les lignes qu'il n'a pas, d'après les images (ligne des cheveux, œil, rayure). `read_code` avec `folds` donne les numéros de ces morceaux.
+- `heal`, option de `take`, efface un relief ou un dessin de la peau : la surface est retendue d'après ce qui l'entoure, avec sa couleur. `drop` laisse des morceaux hors de la scène. Avec `skin`, une paupière (`layer`) prend la couleur de la peau dessous. Ces couleurs sont portées par les points, sans image.
 - Dès qu'un script l'utilise, ses formes remplacent le modèle dans la scène, et ce qu'il n'a pas pris reste dans « Reste du modèle ». « Quart de tour » est alors désactivé, car les coupes ne seraient plus au bon endroit.
-- Le GLB d'origine est gardé entier dans le `.3dobox` (format 2). Les projets sans modèle restent au format 1. Le format 3 sert seulement quand un rendu ou une matière a été choisi, le format 4 quand une pose est gardée, le format 5 quand un calque est rangé dans un autre.
+- Le GLB d'origine est gardé entier dans le `.3dobox` (format 2). Les projets sans modèle restent au format 1. Le format 3 sert seulement quand un rendu ou une matière a été choisi, le format 4 quand une pose est gardée, le format 5 quand un calque est rangé dans un autre, le format 6 quand le projet a des voix.
 
 ### Réglages manuels
 
@@ -100,7 +101,8 @@ Le squelette est décrit dans le script, au repos, avec les formes. Il ne change
 - **`bone`** : un os part de son articulation (`at`) et va vers la suivante (`to`). Le premier, le bassin, n'a pas de parent et porte tout le corps. `blend` est la longueur du pli, `radius` la distance jusqu'où l'os entraîne la surface, `bend` le sens du pli, `mirror` ajoute l'autre côté.
 - **Ce qui suit quel os** : l'app le calcule selon **l'endroit seulement**, jamais selon la forme. La peau et le vêtement au même endroit suivent donc les mêmes os, et le vêtement ne traverse pas le corps. L'option `bone` d'une forme la rend rigide (un seul nom : tête, cheveux, chaussures) ou la limite à une liste d'os.
 - **`skeleton`** : tout le squelette habituel en un seul appel, à partir de points : menton, entrejambe, épaules, coudes, poignets, genoux, chevilles. Il crée 21 os aux noms habituels et remplace ceux du même nom écrits avant lui. Les autres os du script (une natte, par exemple) sont gardés s'ils tiennent encore à quelque chose. Sans `pose` dans le script, trois poses sont ajoutées.
-- **Squelette automatique dans l'app** : onglet « Pose », « Créer un squelette » ou « Refaire le squelette… ». L'app cherche les points sur la silhouette de face, l'utilisateur les fait glisser, puis l'app écrit la ligne `skeleton(…)` dans le script (annulable). Un nouveau placement change cette même ligne.
+- **Squelette automatique dans l'app** : onglet « Pose », « Créer un squelette » ou, en haut de l'onglet, « Refaire le squelette… ». L'app cherche les points sur la silhouette de face, l'utilisateur les fait glisser, puis l'app écrit la ligne `skeleton(…)` dans le script (annulable). Un nouveau placement change cette même ligne.
+- **`joint`** : donne l'endroit d'une articulation au repos. Les pas calculés à partir de `joint('pied gauche')` gardent les pieds au sol quand le squelette est refait.
 - **Doigts** : dans `skeleton`, `left` accepte `hand`, avec un début et un bout par doigt : `{ thumb, fingers }` pour le pouce et tous les autres ensemble, ou `{ thumb, index, middle, ring, little }`. Sans `hand`, la main reste d'un bloc. Chaque doigt a deux os, « index gauche » et « index gauche 2 ». L'app cherche les doigts sur la surface (`src/fingers.ts`) ; à défaut, elle propose un emplacement et le dit. Elle affine la surface des doigts pour qu'ils se plient, sans changer leur aspect au repos.
 - **`curl`** : dans une pose ou une animation, ferme une main ou un doigt, de 0 à 1. Dans l'app, c'est le curseur « Fermer » de la fenêtre de la main, ou « Plier » d'un doigt.
 - **`pose`** : une pose nommée. `turn` tourne un os, en degrés autour des axes de la scène ; `move` le déplace ; `reach` amène une main ou un pied à un point en pliant les deux os d'avant ; `pole` dit où pointe le coude ou le genou.
@@ -111,6 +113,33 @@ Le squelette est décrit dans le script, au repos, avec les formes. Il ne change
 - **Pour Claude** : `render` accepte une `pose`, sans rien changer dans l'app. Avec `animation`, il montre plusieurs moments côte à côte et la hauteur du point le plus bas, pour voir si les pieds touchent le sol. `set_pose` montre une pose ou joue une animation à l'utilisateur.
 - **Fichiers** : `src/autorig.ts` (recherche des points et os automatiques), `src/RigPoints.tsx` (points dans la scène), `src/rig.ts` (poids, poses, membres qui se plient, ressorts, déformation), `src/PosePanel.tsx` (onglet), `src/BoneWindow.tsx` (petite fenêtre de l'os).
 - La déformation se fait sur le processeur, pas par les os de PixiJS 3D : les clics, les ombres et les tests suivent ainsi la pose.
+
+### Visage
+
+Le visage bouge par **expressions**, écrites dans le script et indépendantes des os : on peut donc parler en marchant.
+
+- **`keys`** : option de chaque forme, `{ "bouche A": … }`. Elle dit ce que devient la forme dans cette expression, avec d'autres valeurs ou une fonction qui déplace ses points. Une couche posée sur une forme qui change suit toute seule.
+- **`edges`, `lift`, `shaded`** : options de `layer` pour les paupières et l'intérieur de la bouche. Une bande entre deux lignes, invisible quand elles se touchent ; sa hauteur au-dessus de la peau ; et la même lumière que la peau.
+- **Dans une pose ou une animation**, une expression s'écrit à côté des os : `{ 'tête': { turn: […] }, 'bouche A': 0.7 }`, de 0 à 1.
+- **Dans l'app** : section « Visage » de l'onglet « Pose », un curseur par expression.
+- **Dans le GLB** : des « morph targets » standard, avec leurs noms dans `targetNames`, et une piste `weights` dans chaque animation.
+- Le calcul coûte moins de 1 ms par image : seuls les points qui bougent sont comptés (`drawn`, dans `src/rig.ts`).
+
+### Voix
+
+Section « Voix » de l'onglet « Pose » : un fichier son, ou une phrase dite par une voix de Windows. La bouche suit le son.
+
+- **Analyse** : `src/voice.ts` écoute le son tous les centièmes de seconde et y cherche six sortes de sons : lèvres fermées (m, b, p), f et v, autres consonnes, et les voyelles A, É et O. Il en tire cinq bouches, à 30 moments par seconde. Tout se passe sur le PC, sans internet : environ 3 secondes par minute de voix.
+- **Réglage** : les nombres de `src/sounds.ts` ont été calculés sur 80 phrases, en français et en anglais, dites par trois voix de Windows dont les sons sont connus. À refaire de la même façon si `describe` change.
+- **Expressions utilisées** : `bouche A`, `bouche É`, `bouche O`, `bouche F` et `bouche fermée`. Pendant la voix, elles remplacent la bouche de l'animation ; le reste du visage et le corps continuent.
+- **Lecture** : `src/speech.ts` donne l'endroit exact du son, et la scène suit ce temps, même en pause ou au ralenti.
+- **Enregistré** : le son et la bouche sont dans le `.3dobox`, 20 Mo et 5 minutes au maximum par voix. Annulable.
+- **GLB** : une animation `Voix : …` par voix, avec le corps de l'animation choisie, ou la bouche seule. Le son n'est pas dans le GLB : le jeu lance le fichier son et l'animation en même temps.
+- **Voix de Windows** : `src-tauri/src/voice.rs`.
+- **« Plus jeune »** : `src/younger.ts` découpe chaque battement de la voix, le raccourcit (gorge plus petite) et le repose plus près du suivant (voix plus aiguë, jusqu'à 290 Hz, un enfant d'environ 8 ans). Le rythme ne change pas, donc la bouche reste juste. Le son d'origine est gardé : seul le réglage, de 0 à 100, est enregistré.
+- **« Enregistrer le son… »** : donne le son tel qu'on l'entend, en WAV s'il est rajeuni, sinon le fichier d'origine.
+- **ElevenLabs** : `src-tauri/src/eleven.rs`, avec le client HTTP de Windows, sans bibliothèque ajoutée. La clé vient de `ELEVENLABS_API_KEY`, ou de `.env` en développement, et l'interface ne la reçoit jamais. Liste des voix du compte, phrase (`eleven_v4`), voix créée d'après une description (`eleven_ttv_v4`). La voix proposée d'abord reste celle de Windows, pour ne pas dépenser de crédits sans l'avoir choisi.
+- **Claude** : `read_code` liste les voix et `render` accepte `voice`, pour vérifier la bouche.
 
 ### Export
 
@@ -238,15 +267,53 @@ Doigts : trouvés sans correction sur trois personnages (quatre doigts par main 
 
 Contrôles de l'export : le GLB du personnage (2,7 Mo, 30 formes, 21 os), relu en suivant la norme, donne les mêmes points que l'app à 0,00001 unité près. Le lecteur glTF de PixiJS 3D l'affiche et l'anime. Le vérificateur officiel de Khronos ne trouve ni erreur ni avertissement sur deux personnages d'essai écrits par le même code, avec et sans squelette.
 
-Mesuré sur la marche : les pieds s'enfoncent de 0,13 unité au plus et suivent le défilement du sol, les jambes atteignent toujours leur cible, les chaussures ne se touchent pas. Au repos, les pieds ne bougent pas. Le torse caché a encore été affiné, car il se voyait par l'aisselle du t-shirt. Pas d'animation du visage : ni clignement des yeux, ni parole.
+Mesuré sur la marche : les pieds s'enfoncent de 0,13 unité au plus et suivent le défilement du sol, les jambes atteignent toujours leur cible, les chaussures ne se touchent pas. Au repos, les pieds ne bougent pas. Le torse caché a encore été affiné, car il se voyait par l'aisselle du t-shirt.
 
 Six animations sur « another little boy » (à valider), toutes sur place et au niveau du sol, car le jeu déplace lui-même le personnage : « Repos » (6 s), « Marche » (0,9 s), « Course » (0,64 s, jambe avant tendue avant de se poser sur le talon, d'après une image de l'utilisateur), « Saut » (0,75 s, s'arrête dans la pose du sommet ; les pieds quittent le sol à 0,3 s), « Chute » (1,2 s, en boucle) et « Atterrissage » (0,8 s, commence au contact et finit dans la pose du repos). Les mouvements sans boucle sont rejoués par l'app après une pause de 0,8 s. Chaque mèche a son os à ressort et chaque cordon son os, soit 72 os. Un cuir chevelu sombre et un fond vert ont été ajoutés sous les mèches et les cordons, car on voyait la peau quand ils se soulèvent. Les pieds s’enfoncent de 0,7 unité au plus, et le GLB relu donne les mêmes points que l’app.
 
 Un os ajouté tout près d’un vêtement l’entraîne aussi, même avec un petit `radius`, car le dernier os d’une suite se prolonge au-delà de son bout : le faire pointer vers l’extérieur.
 
+### Visage animé (terminé)
+
+- [x] Expressions dans le script, l'app et le GLB
+- [x] Paupières, regard, sourcils et bouche sur « another little boy » : 20 expressions, dont cinq bouches pour parler (fermée, A, É, O, F)
+- [x] Visage ajouté aux six animations, sans changer les mouvements du corps
+- [x] « Parler » (6 s, avec des gestes) et « Marche en parlant » (3,6 s, quatre cycles)
+- [x] Caler la bouche sur un fichier son ou une phrase écrite (à valider)
+
+« Marche » dure maintenant 3,6 secondes au lieu de 0,9, à la même vitesse, pour que les clignements ne reviennent pas à chaque pas.
+
+Contrôlé : le GLB (10,7 Mo) relu donne les mêmes points que l'app à 0,0002 unité près, et le three.js fourni avec GDevelop (version 185) y joue le corps et le visage. Limite : de strict profil, la bouche se voit à peine s'ouvrir.
+
+*Validée si l'utilisateur trouve le visage vivant au repos, en marche et en parlant.*
+
+Validé par l'utilisateur le 23 décembre 2026.
+
+### Voix synchronisées (à valider)
+
+- [x] Ajouter un son, écrire une phrase, choisir l'animation, exporter
+- [x] « Plus jeune », pour avoir une voix d'enfant à partir d'un adulte
+- [x] Enregistrer le son à côté du GLB
+- [x] ElevenLabs : voix du compte et voix créées d'après une description. Le compte et la liste ont été lus pour de vrai ; la création du son n'a été essayée qu'avec un faux service, pour ne pas dépenser de crédits.
+
+Voix d'enfants chez ElevenLabs (règles lues le 23 décembre 2026) : leur bibliothèque n'en contient aucune, même imitée par un adulte. Il est interdit de leur envoyer l'enregistrement d'une personne de moins de 18 ans pour en faire une voix, sans exception prévue pour l'accord des parents. Un produit destiné aux moins de 18 ans demande leur accord écrit. Rien n'est dit d'une voix inventée pour un usage privé.
+
+Mesuré sur les phrases qui ont servi au réglage : la bouche se ferme sur 90 à 98 % des m, b et p, et fait la bonne voyelle dans 77 à 83 % des cas en français. Sur une voix jamais entendue, l'analyse est juste 50 à 56 % du temps au centième de seconde près, contre 17 % au hasard. Pas encore essayé avec une vraie personne, ni avec de la musique ou du bruit derrière la voix.
+
+### « boy character 3d model » : visage, doigts et huit animations (à valider)
+
+- [x] « Refaire le squelette… » en haut de l'onglet « Pose », au lieu d'être sous la liste des os
+- [x] Yeux en relief et bouche peinte effacés, remplacés par un visage dessiné aux mêmes endroits, avec les 20 expressions. Le nez et les sourcils d'origine sont gardés.
+- [x] Squelette automatique, avec pouce et trois doigts : 37 os au lieu de 21
+- [x] Les huit animations de « another little boy », avec leur visage
+
+Contrôlé : les pieds s'enfoncent de 0,4 unité au plus, dans la course, et restent au sol quand on déplace les chevilles et les genoux ou qu'on change les os des mains. Le GLB relu donne les mêmes points que l'app à 0,0001 unité près. Son ancienne marche et son ancien repos sont remplacés ; l'ancien script reste dans l'historique du projet.
+
+Limites : `heal` convient à une surface assez régulière, comme un visage. Le script prend 1 à 4 secondes, sur 10 permises. Une animation écrite avec des nombres fixes, comme celles de « another little boy », ne suit pas un squelette dont on déplace les chevilles.
+
 ### Laissé de côté pour l'instant
 
-Décor, son, vidéo, génération des vues manquantes, sculpture des surfaces à la main, plusieurs personnages dans une même scène.
+Décor, musique, vidéo, génération des vues manquantes, sculpture des surfaces à la main, plusieurs personnages dans une même scène.
 
 ## Images à fournir
 
@@ -273,6 +340,7 @@ Décor, son, vidéo, génération des vues manquantes, sculpture des surfaces à
 - Un modèle importé garde ses normales : à une arête vive, le contour peut laisser un petit trou.
 - Avec 2 millions de triangles (57 Mo), l'app fonctionne mais se fige 4 secondes à l'import, et chaque enregistrement prend environ 5 secondes. Mesuré en version de développement.
 - Étirer un groupe selon un seul axe déforme de façon approchée les formes déjà tournées : un réglage ne peut pas décrire une forme penchée. Déplacer, tourner et agrandir de la même façon partout sont exacts.
+- En version de développement, React crée la scène deux fois. `createViewport` ne garde que la dernière demandée : sinon l'app perdait la bonne scène, et les points du squelette et les boutons de vue ne faisaient plus rien.
 - `layer` se pose seulement sur l'avant d'une forme (vers `+z`).
 - Une forme qui se plie doit mettre à jour sa boîte (`bounds3D`) à chaque changement, sinon les clics passent à travers.
 - Les classes internes d'Ant Design changent d'une version à l'autre : `ant-tabs-content-holder` est devenue `ant-tabs-body-holder`, et les panneaux ne défilaient plus sans aucune erreur.

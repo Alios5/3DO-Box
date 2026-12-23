@@ -45,6 +45,7 @@ Dans l'image des écarts, le gris correspond au dessin. Le rouge et le bleu mont
 - Couper au cou, aux poignets ou ailleurs, et fermer chaque coupe
 - Donner une épaisseur aux vêtements et construire le corps qui manque dessous
 - Mettre en couleur, ajouter des yeux, des sourcils, une bouche
+- Effacer des yeux en relief ou une bouche peinte, pour les remplacer par un visage qui bouge
 
 **Construire en code**
 - Corps, mèches de cheveux, vêtements avec des plis, détails du visage
@@ -65,6 +66,7 @@ Dans l'image des écarts, le gris correspond au dessin. Le rouge et le bleu mont
 **Poser un squelette**
 - Squelette automatique, dans l'esprit de Mixamo : l'app propose les articulations, tu corriges celles qui sont mal placées
 - Mains d'un bloc, pouce et doigts, ou tous les doigts
+- Squelette à refaire à tout moment, en gardant les poses et les animations
 - Bras et jambes qui se plient quand on tire la main ou le pied
 
 ![Un personnage qui salue, avec ses os visibles](docs/images/squelette.jpg)
@@ -72,10 +74,12 @@ Dans l'image des écarts, le gris correspond au dessin. Le rouge et le bleu mont
 **Animer**
 - Marche, course, saut, chute, repos, ou le mouvement que tu décris à Claude
 - Cheveux et tissus qui balancent grâce à des ressorts
+- Visage qui vit : clignements, regard, sourcils, sourire, et une bouche qui parle, même en marchant
+- Bouche synchronisée avec une voix : un fichier son, ou une phrase dite par Windows
 - Lecture dans l'app, avec pause et vitesse
 
 **Exporter**
-- Un fichier GLB avec les formes, les matières, le squelette et toutes les animations
+- Un fichier GLB avec les formes, les matières, le squelette, les expressions du visage et toutes les animations
 - Une image PNG de la scène
 
 ## Installer
@@ -137,13 +141,21 @@ L'onglet « Rendu » choisit entre le style **Réaliste**, qui garde la matière
 
 Dans l'onglet « Pose », clique sur « Créer un squelette ». L'app propose l'emplacement des articulations : fais glisser celles qui sont mal placées, de face puis de profil, et valide. Cela convient à un personnage debout, avec deux bras et deux jambes, de préférence les bras écartés du corps. Pour une queue de cheval, une cape ou un animal, demande à Claude.
 
+« Refaire le squelette… », en haut du même onglet, permet de recommencer quand tu veux : les poses et les animations sont gardées.
+
 « Os des mains » choisit comment les mains bougent. Ensuite, clique sur une main et tire « Fermer » pour serrer le poing, ou sur un doigt et tire « Plier ».
 
 Un clic sur une partie du personnage ouvre une petite fenêtre pour la tourner. Avec l'outil « Déplacer », tire une main ou un pied : le membre se plie pour suivre.
 
+La section « Voix » fait parler le personnage. « Ajouter un son… » prend un fichier WAV, MP3, OGG, M4A ou FLAC, qu'on peut aussi déposer dans la fenêtre. « Écrire une phrase… » la fait dire par une voix de Windows. La bouche suit le son, et la liste à côté choisit l'animation qui l'accompagne. « Plus jeune » rapproche n'importe quelle voix de celle d'un enfant, sans changer son rythme, et « Enregistrer le son… » donne le fichier à lancer dans le jeu avec l'animation. Avec un compte [ElevenLabs](https://elevenlabs.io), ses voix s'ajoutent à la liste et « Créer une voix… » en invente une d'après une description : l'app lit la clé dans la variable d'environnement `ELEVENLABS_API_KEY` ou, en développement, dans un fichier `.env` à la racine. Il faut un personnage dont la bouche bouge : sinon, demande à Claude « Donne-lui un visage qui parle ».
+
+Quand Claude a donné des expressions au personnage, la section « Visage » du même onglet les règle une par une, de 0 à 100 %.
+
 ### Exporter vers un jeu
 
 Menu Fichier, « Exporter le personnage (GLB)… ». Le format GLB est lu par Blender, Unity (avec une extension comme glTFast) et Godot. Le personnage mesure 1 mètre et bouge sur place : c'est le jeu qui l'avance ou le fait monter. La distance d'un cycle de marche ou de course, en mètres, est dans `extras.travel` de l'animation.
+
+Les expressions du visage sont des « morph targets » (ou « shape keys »), avec leurs noms. Les animations les utilisent déjà, et un jeu peut aussi les piloter lui-même si son moteur le permet.
 
 Le contour et les ombres du style Dessin ne passent pas dans le fichier.
 
@@ -156,6 +168,7 @@ Chaque personnage est un fichier `.3dobox`, dans `Documents/3DO-Box` par défaut
 - La méthode convient aux personnages stylisés, beaucoup moins au réalisme.
 - Le découpage n'est pas un bouton : c'est Claude qui l'écrit, et un modèle très lisse demande plus d'essais.
 - Le score ne juge que le contour, pas le visage ni les couleurs.
+- La parole suit une phrase écrite à l'avance : elle n'est pas calée sur un fichier son.
 - L'export est contrôlé par des tests et par le vérificateur glTF de Khronos, mais pas encore essayé dans Blender.
 
 Les choix, les détails et la suite du projet sont dans [PLAN.md](PLAN.md).

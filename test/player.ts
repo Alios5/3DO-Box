@@ -3,11 +3,11 @@
 type Matrix = number[];
 interface Json {
   scenes: { nodes: number[] }[];
-  nodes: { name?: string; mesh?: number; skin?: number; children?: number[]; translation?: number[]; rotation?: number[]; scale?: number[] }[];
-  meshes: { name: string; primitives: { attributes: Record<string, number>; indices: number; material: number }[] }[];
+  nodes: { name?: string; mesh?: number; skin?: number; children?: number[]; translation?: number[]; rotation?: number[]; scale?: number[]; weights?: number[] }[];
+  meshes: { name: string; primitives: { attributes: Record<string, number>; indices: number; material: number; targets?: Record<string, number>[] }[]; weights?: number[]; extras?: { targetNames: string[] } }[];
   materials: { alphaMode?: string; doubleSided?: boolean; pbrMetallicRoughness: Record<string, unknown> }[];
   skins?: { joints: number[]; inverseBindMatrices: number }[];
-  animations: { name: string; samplers: { input: number; output: number }[]; channels: { sampler: number; target: { node: number; path: 'translation' | 'rotation' | 'scale' } }[] }[];
+  animations: { name: string; samplers: { input: number; output: number }[]; channels: { sampler: number; target: { node: number; path: 'translation' | 'rotation' | 'scale' | 'weights' } }[] }[];
   accessors: { bufferView: number; componentType: number; count: number; type: string }[];
   bufferViews: { byteOffset: number; byteLength: number }[];
   images?: object[];
@@ -63,13 +63,18 @@ export function play({ json, values }: ReturnType<typeof readFile>, name: string
   json.scenes[0].nodes.forEach((n) => visit(n, compose()));
 
   const out = new Map<string, number[]>();
-  nodes.forEach(({ mesh, skin }) => {
+  nodes.forEach(({ mesh, skin, weights: own }) => {
     if (mesh === undefined || skin === undefined) return;
     const { joints, inverseBindMatrices } = json.skins![skin];
     const inverse = values(inverseBindMatrices);
     const bones = joints.map((j, i) => multiply(worlds[j], inverse.slice(i * 16, i * 16 + 16)));
-    const { attributes } = json.meshes[mesh].primitives[0];
+    const { attributes, targets = [] } = json.meshes[mesh].primitives[0];
     const [p, which, weights] = [values(attributes.POSITION), values(attributes.JOINTS_0), values(attributes.WEIGHTS_0)];
+    // The shape changes first, then follows the bones.
+    targets.forEach((target, k) => {
+      const amount = (own ?? json.meshes[mesh].weights ?? [])[k] ?? 0;
+      values(target.POSITION).forEach((v, i) => (p[i] += v * amount));
+    });
     out.set(json.meshes[mesh].name, p.map((_, i) => {
       const [v, row] = [Math.floor(i / 3), i % 3];
       let sum = 0;

@@ -6,21 +6,35 @@ import { createContext, use } from 'react';
 import {
   closeProject, createProject, getProject, listProjects, messageOf, openedProject, openProject, pickProject,
   projects, redo, removeLayers, renameProject, resetLayers, saveProject, saveProjectAs, setHidden, undo, type Entry,
-  findFingers, findMarkers, setBone, setLook, setModel, setSkeleton, turnModel,
+  addVoice, findFingers, findMarkers, setBone, setLook, setModel, setSkeleton, turnModel,
 } from './project.ts';
 import { branchOf } from './adjust.ts';
 import { handsOf } from './autorig.ts';
 import { exportModel } from './export.ts';
 import type { HandKind } from './fingers.ts';
 import { styleOf } from './look.ts';
-import { dataUrl, readModel } from './model.ts';
+import { bytesOf, dataUrl, readModel } from './model.ts';
+import { LONGEST_VOICE } from './saved.ts';
 import { settings, ui, type Settings, type Tool } from './settings.ts';
+import { fileOf, playVoice, soundOf, tryOut } from './speech.ts';
 import { getViewport, type Look } from './viewport.ts';
+import { listen } from './voice.ts';
+
+/** Someone who can say a sentence. */
+export interface Speaker { id: string; name: string; from: 'Windows' | 'ElevenLabs'; made?: boolean }
 
 type Feedback = Pick<ReturnType<typeof AntApp.useApp>, 'message' | 'modal'>;
 
 const PICTURE = 2048;
 const MODEL = '.glb';
+const SOUNDS: Record<string, string> = { wav: 'wav', mp3: 'mpeg', ogg: 'ogg', opus: 'ogg', m4a: 'mp4', aac: 'aac', flac: 'flac', webm: 'webm' };
+export const isSound = (name: string) => Object.hasOwn(SOUNDS, name.split('.').pop()!.toLowerCase());
+const LARGEST_SOUND = 20e6;
+/** The movement that suits a voice at first: standing still, rather than walking. */
+const calmest = () => {
+  const loops = Object.entries(openedProject().rig.animations).filter(([, a]) => a.loop && !a.travel).map(([name]) => name);
+  return loops.find((name) => /repos|attente|idle/i.test(name)) ?? loops[0];
+};
 
 /** Lets the user choose a file. Gives nothing when they gave up. */
 const pickFile = (accept: string) =>
@@ -90,8 +104,94 @@ export function createCommands({ message, modal }: Feedback) {
     ui.set({ isolated: String(ui.get().isolated) === String(branch) ? null : branch });
   };
 
+  /** Finds how the mouth follows a sound, keeps both, and plays them. */
+  const learn = async (name: string, blob: Blob) => {
+    const { samples, duration } = await soundOf(await blob.arrayBuffer());
+    if (!(duration > 0 && duration <= LONGEST_VOICE)) throw new Error(`Une voix dure ${LONGEST_VOICE / 60} minutes au maximum.`);
+    const mouth = listen(samples);
+    if (!Object.values(mouth).some((moments) => moments.some((v) => v > 20))) throw new Error('Je n’entends aucune voix dans ce son.');
+    const kept = addVoice({ name, data: await dataUrl(blob), duration, mouth, with: calmest() });
+    await commands.speak(kept);
+  };
+
   const commands = {
     attempt,
+    /** Lets the character say a sound file. */
+    addVoice: (given?: File) => withDialog(async () => {
+      const file = given ?? (await pickFile(Object.keys(SOUNDS).map((end) => `.${end}`).join()));
+      if (!file) return;
+      if (!getProject()) throw new Error('Ouvre d’abord un personnage.');
+      if (!isSound(file.name)) throw new Error('3DO-Box lit les sons WAV, MP3, OGG, M4A et FLAC.');
+      if (file.size > LARGEST_SOUND) throw new Error('Ce son dépasse 20 Mo. Un fichier MP3 est bien plus léger.');
+      const done = message.loading('Écoute de la voix…', 0);
+      // The message shows before the work starts.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const [, name, end] = /^(.*)\.(\w+)$/.exec(file.name)!;
+      await learn(name, new Blob([file], { type: `audio/${SOUNDS[end.toLowerCase()]}` })).finally(done);
+    }),
+    /** The voices of Windows, the French ones first. */
+    windowsSpeakers: async (): Promise<Speaker[]> => {
+      let list: { id: string; name: string; language: string }[] = [];
+      await attempt(async () => (list = (await invoke<typeof list>('list_voices')) ?? []));
+      const french = ({ language }: { language: string }) => Number(language.startsWith('fr'));
+      return list.sort((a, b) => french(b) - french(a)).map(({ id, name, language }) => ({ id, name: `${name.replace(/^Microsoft /, '')} (${language})`, from: 'Windows' }));
+    },
+    /** The credits left on ElevenLabs, if it is connected. */
+    credits: () => invoke<{ left: number | null } | null>('eleven_account').catch(() => null),
+    /** The voices of ElevenLabs, the user's own first. */
+    elevenSpeakers: async (): Promise<Speaker[]> => {
+      let list: { id: string; name: string; made: boolean }[] = [];
+      await attempt(async () => (list = (await invoke<typeof list>('eleven_voices')) ?? []));
+      return list.sort((a, b) => Number(b.made) - Number(a.made)).map((s) => ({ ...s, from: 'ElevenLabs' }));
+    },
+    /** Makes a few voices from a description. */
+    design: async (description: string) => {
+      let list: { id: string; sound: string }[] = [];
+      await attempt(async () => {
+        list = await invoke<typeof list>('eleven_design', { description });
+        if (!list.length) throw new Error('ElevenLabs n’a proposé aucune voix. Change la description.');
+      });
+      return list.map(({ id, sound }) => ({ id, sound: `data:audio/mpeg;base64,${sound}` }));
+    },
+    hear: (sound: string) => attempt(() => tryOut(sound)),
+    /** Keeps a voice in the ElevenLabs account. Gives its identifier. */
+    keepVoice: async (name: string, description: string, id: string) => {
+      let kept: string | null = null;
+      await attempt(async () => (kept = await invoke<string>('eleven_keep', { name, description, id })));
+      return kept as string | null;
+    },
+    /** Saves the sound of a voice as it is heard, for a game to play it with its animation. */
+    exportVoice: (name: string) => withDialog(async () => {
+      const { bytes, kind } = await fileOf(openedProject().voices.find((v) => v.name === name)!);
+      const url = await dataUrl(new Blob([bytes]));
+      const path = await invoke<string | null>('export_sound', { name, kind, data: url.slice(url.indexOf(',') + 1) });
+      if (path) message.success(`Voix enregistrée dans ${path}`);
+    }),
+    /** Lets someone say a sentence for the character. Gives whether it worked. */
+    say: async (text: string, { id, from }: Speaker) => {
+      let said = false;
+      await attempt(async () => {
+        const [command, type] = from === 'Windows' ? ['say', 'audio/wav'] : ['eleven_say', 'audio/mpeg'];
+        const sound = `data:${type};base64,${await invoke<string>(command, { text, voice: id })}`;
+        const words = text.trim().replace(/\s+/g, ' ');
+        await learn(words.length > 32 ? `${words.slice(0, 30).trimEnd()}…` : words, new Blob([bytesOf(sound)], { type }));
+        said = true;
+      });
+      return said;
+    },
+    /** Plays a voice with its animation, or stops it. */
+    speak: (name: string | null) => attempt(async () => {
+      ui.set({ speaking: null });
+      if (name === null) return;
+      const { voices, rig: { animations } } = openedProject();
+      const voice = voices.find((v) => v.name === name)!;
+      const body = voice.with !== undefined && Object.hasOwn(animations, voice.with) ? voice.with : null;
+      ui.set({ mode: 'pose', tool: 'rotate', selected: [], isolated: null, bone: null, placing: null, playing: body, speaking: name, paused: false });
+      await playVoice(voice, () => ui.set({ speaking: null })).catch((e) => {
+        ui.set({ speaking: null });
+        throw e;
+      });
+    }),
     create: () => attempt(async () => {
       const name = await askName('Nouveau projet', 'Nouveau personnage', 'Créer');
       if (name !== null) await createProject(name);
@@ -172,13 +272,13 @@ export function createCommands({ message, modal }: Feedback) {
     /** A bone has no size to change. */
     tool: (tool: Tool) => (ui.get().mode === 'pose' && tool === 'scale' ? undefined : ui.set({ tool })),
     /** Goes from building the character to moving its skeleton, or back. */
-    posing: (on: boolean) => ui.set(on ? { mode: 'pose', tool: 'rotate', selected: [], isolated: null } : { mode: 'model', tool: 'select', bone: null, placing: null, playing: null }),
+    posing: (on: boolean) => ui.set(on ? { mode: 'pose', tool: 'rotate', selected: [], isolated: null } : { mode: 'model', tool: 'select', bone: null, placing: null, playing: null, speaking: null }),
     /** Shows the points of the automatic skeleton, for the user to put them in place. */
     placeSkeleton: (anew = false) => attempt(() => {
       const { markers, sure } = findMarkers(anew);
       const last = ui.get().placing;
       const hands = anew && last ? findFingers(markers, handsOf(last.markers)) : { markers, found: true };
-      ui.set({ placing: { markers: hands.markers, sure, fingers: hands.found }, bone: null, playing: null });
+      ui.set({ placing: { markers: hands.markers, sure, fingers: hands.found }, bone: null, playing: null, speaking: null });
       if (!anew) {
         getViewport()?.look('front');
         getViewport()?.frame();
@@ -206,7 +306,7 @@ export function createCommands({ message, modal }: Feedback) {
       });
       message.success('Squelette créé. Essaie une pose pour le vérifier, ou Ctrl Z pour revenir en arrière.');
     }),
-    play: (name: string | null) => ui.set({ playing: name, paused: false, bone: null }),
+    play: (name: string | null) => ui.set({ playing: name, speaking: null, paused: false, bone: null }),
     pause: () => ui.set({ paused: !ui.get().paused }),
     toggleHidden: onSelected((ids) => {
       const { layers } = openedProject();
@@ -241,7 +341,7 @@ export function createCommands({ message, modal }: Feedback) {
       const { mode, bone, boneAt, placing } = ui.get();
       if (placing) ui.set({ placing: null });
       else if (mode === 'pose' && bone && boneAt) ui.set({ boneAt: null });
-      else if (mode === 'pose') ui.set({ bone: null, playing: null });
+      else if (mode === 'pose') ui.set({ bone: null, playing: null, speaking: null });
       else if (ui.get().isolated) ui.set({ isolated: null });
       else if (ui.get().tool !== 'select') ui.set({ tool: 'select' });
       else ui.set({ selected: [] });

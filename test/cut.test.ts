@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clip, closeHoles, countOpenEdges, pick, piecesOf, refine, suiting, thicken } from '../src/cut.ts';
+import { clip, closeHoles, colorAt, countOpenEdges, pick, piecesOf, refine, suiting, thicken } from '../src/cut.ts';
 import { boundsOf, type Vec3 } from '../src/mesh.ts';
 import { createShapes, type Part } from '../src/shapes.ts';
 
@@ -144,6 +144,58 @@ test('takes the rest, lays a shape over another and closes only some holes', () 
   for (const p of [tube, full]) assert.equal(countOpenEdges(p), 0);
   // Two cones towards the middle are missing from the cylinder.
   near(volume(full), (Math.PI * 100 * 6 * 2) / 3, 25);
+});
+
+test('takes a drawing off the skin', () => {
+  // A ball with a black mark painted in front, on skin that is darker on the left.
+  const model = sample();
+  const size = 64;
+  const data = new Uint8ClampedArray(size * size * 4).fill(255);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const mark = Math.hypot(x - 32, y - 32) < 6;
+    data.set(mark ? [0, 0, 0] : [100 + x * 2, 80, 60], (y * size + x) * 4);
+  }
+  const uvs = new Float32Array(model.positions.length / 3 * 2).map((_, i) => (i % 2 ? (model.positions[(i >> 1) * 3 + 1] - 40) / 20 : (model.positions[(i >> 1) * 3] + 10) / 20) * 0.98 + 0.01);
+  const { api, finish } = createShapes([{ ...model, surface: { ...model.surface!, uvs, pixels: { width: size, height: size, data } } }]);
+  const marks = (x: number, y: number) => 2.6 - Math.hypot(x, y - 50);
+  api.take({ name: 'peau', pieces: [1], detail: 0.8, heal: marks, keys: { rire: (x, y, z) => [x, y + 1, z] } });
+  const [skin] = finish();
+  assert.equal(skin.surface!.bare, true);
+  // The ball keeps its form where the drawing was.
+  for (let i = 0; i < skin.positions.length; i += 3) near(Math.hypot(skin.positions[i], skin.positions[i + 1] - (skin.keys ? 50 : 0), skin.positions[i + 2]), 10, 0.06);
+  assert.equal(skin.surface!.colors!.length / 4, skin.positions.length / 3);
+  assert.equal(countOpenEdges(skin), 0);
+  let seen = 0;
+  for (let i = 0; i < skin.positions.length / 3; i++) {
+    const [x, y] = [skin.positions[i * 3], skin.positions[i * 3 + 1]];
+    const [r, g] = colorAt(skin, i);
+    if (Math.hypot(x, y - 50) < 9) near(g, 80 / 255, 0.03);
+    if (marks(x, y) > 0) {
+      seen++;
+      near(r, (100 + (x + 10) * 6.3) / 255, 0.04);
+    }
+  }
+  assert.ok(seen > 20);
+  // An eyelid drawn on it has its colours, seen where it covers the most.
+  api.layer({ name: 'paupière', on: 'peau', color, skin: true, edges: [[[-2, 52], [2, 52]], [[-2, 52], [2, 52]]], keys: { fermé: { edges: [[[-2, 52], [2, 52]], [[-2, 48], [2, 48]]] } } });
+  const lid = finish()[1];
+  assert.equal(lid.shaded, true);
+  const shut = lid.keys!['fermé'].positions;
+  for (let i = 0; i < shut.length / 3; i++) near(colorAt(lid, i)[0], (100 + (shut[i * 3] + 10) * 6.3) / 255, 0.04);
+  // What a drawing replaces can leave the scene.
+  const less = createShapes([model]);
+  less.api.take({ name: 'peau', pieces: [1] });
+  less.api.drop({ pieces: [2] });
+  assert.deepEqual(less.finish().map((p) => p.name), ['peau']);
+  assert.throws(() => less.api.drop({ pieces: [9] }), /de 1 à 2/);
+  // A hollow behind an eye is filled, even under a chosen colour.
+  const hollow = { ...model, positions: model.positions.slice() };
+  for (let i = 0; i < hollow.positions.length; i += 3) if (hollow.positions[i] < 15 && hollow.positions[i + 2] > 0 && marks(hollow.positions[i], hollow.positions[i + 1]) > 1.3) hollow.positions[i + 2] -= 1.5;
+  const again = createShapes([hollow]);
+  again.api.take({ name: 'peau', pieces: [1], color, detail: 0.8, heal: marks });
+  const filled = again.finish()[0].positions;
+  for (let i = 0; i < filled.length; i += 3) near(Math.hypot(filled[i], filled[i + 1] - 50, filled[i + 2]), 10, 0.08);
+  assert.throws(() => api.take({ name: 'a', pieces: [1], heal: () => 1 }), /un peu de peau/);
 });
 
 test('explains mistakes in what a script takes', () => {

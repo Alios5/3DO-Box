@@ -212,6 +212,34 @@ export function ears(points: Vec2[]): number[][] | null {
   return triangles;
 }
 
+/** The band between two lines that have as many points, in `rows` rows. Its triangles only depend on these numbers. */
+export const between = (top: Vec2[], bottom: Vec2[], rows: number): Vec2[] =>
+  Array.from({ length: rows + 1 }, (_, r) => top.map((p, i): Vec2 => [0, 1].map((k) => p[k] + ((bottom[i][k] - p[k]) * r) / rows) as Vec2)).flat();
+/** Its triangles, facing +z when the lines go from left to right. */
+export const bandIndices = (columns: number, rows: number): number[] =>
+  Array.from({ length: rows * (columns - 1) }, (_, q) => {
+    const a = Math.floor(q / (columns - 1)) * columns + (q % (columns - 1));
+    return [a, a + columns, a + 1, a + 1, a + columns, a + columns + 1];
+  }).flat();
+
+/** The same surface once a function has moved each of its points. */
+export function moved({ positions: p, normals: n }: Pick<Mesh, 'positions' | 'normals'>, move: (at: Vec3) => Vec3): Pick<Mesh, 'positions' | 'normals'> {
+  const [positions, normals] = [p.slice(), n.slice()];
+  const step = 0.01;
+  for (let i = 0; i < p.length; i += 3) {
+    const at: Vec3 = [p[i], p[i + 1], p[i + 2]];
+    const to = move(at);
+    positions.set(to, i);
+    // How the space around it is turned and stretched says where its normal goes.
+    const [a, b, c] = [0, 1, 2].map((k) => sub(move(at.map((v, j) => (j === k ? v + step : v)) as Vec3), to).map((v) => v / step) as Vec3);
+    const [u, v, w] = [cross(b, c), cross(c, a), cross(a, b)];
+    const turned = [0, 1, 2].map((k) => u[k] * n[i] + v[k] * n[i + 1] + w[k] * n[i + 2]);
+    const length = Math.hypot(...turned);
+    if (length > 1e-6) normals.set(turned.map((k) => k / length), i);
+  }
+  return { positions, normals };
+}
+
 /** Cuts a flat outline into small triangles facing +z. Returns null when the outline crosses itself. */
 export function fill(outline: Vec2[], maxEdge: number): { points: Vec2[]; indices: number[] } | null {
   const points = outline.filter((p, i) => {
@@ -255,28 +283,51 @@ export function fill(outline: Vec2[], maxEdge: number): { points: Vec2[]; indice
   return { points, indices: triangles.flat() };
 }
 
-/** Returns the height z of the surface as seen from the front, or null beside it. */
+/** A place on a surface seen from the front: its height, the way it faces, and the triangle it is on. */
+export interface Spot {
+  z: number;
+  normal: Vec3;
+  mesh: number;
+  corners: Vec3;
+  /** How close it is to each corner. They add up to 1. */
+  weights: Vec3;
+}
+/** Side of the grid that says which triangles are near a point. */
+const GRID = 32;
+
+/** Finds the front of a surface at any point of a zone, or null beside it. */
 export function facing(meshes: Mesh[], [x0, y0, x1, y1]: [number, number, number, number]) {
-  const triangles: number[][] = [];
-  for (const { positions: p, indices } of meshes) {
+  const cells: number[][] = Array.from({ length: GRID * GRID }, () => []);
+  const cell = (v: number, from: number, to: number) => Math.max(0, Math.min(GRID - 1, Math.floor(((v - from) / (to - from || 1)) * GRID)));
+  const triangles: [number, number][] = [];
+  meshes.forEach(({ positions: p, indices }, m) => {
     for (let t = 0; t < indices.length; t += 3) {
-      const v = [0, 1, 2].flatMap((k) => [...p.subarray(indices[t + k] * 3, indices[t + k] * 3 + 3)]);
-      if (Math.max(v[0], v[3], v[6]) < x0 || Math.min(v[0], v[3], v[6]) > x1) continue;
-      if (Math.max(v[1], v[4], v[7]) < y0 || Math.min(v[1], v[4], v[7]) > y1) continue;
-      const area = turn([v[0], v[1]], [v[3], v[4]], [v[6], v[7]]);
-      if (area > 1e-9) triangles.push([...v, area]);
+      const [i, j, k] = [indices[t] * 3, indices[t + 1] * 3, indices[t + 2] * 3];
+      const [left, right] = [Math.min(p[i], p[j], p[k]), Math.max(p[i], p[j], p[k])];
+      const [low, high] = [Math.min(p[i + 1], p[j + 1], p[k + 1]), Math.max(p[i + 1], p[j + 1], p[k + 1])];
+      if (right < x0 || left > x1 || high < y0 || low > y1) continue;
+      if ((p[j] - p[i]) * (p[k + 1] - p[i + 1]) - (p[j + 1] - p[i + 1]) * (p[k] - p[i]) <= 1e-9) continue;
+      const number = triangles.push([m, t]) - 1;
+      for (let y = cell(low - 1e-4, y0, y1); y <= cell(high + 1e-4, y0, y1); y++) for (let x = cell(left - 1e-4, x0, x1); x <= cell(right + 1e-4, x0, x1); x++) cells[y * GRID + x].push(number);
     }
-  }
-  return ([x, y]: Vec2): number | null => {
-    let best: number | null = null;
-    for (const [ax, ay, az, bx, by, bz, cx, cy, cz, area] of triangles) {
-      const a = ((bx - x) * (cy - y) - (by - y) * (cx - x)) / area;
-      const b = ((cx - x) * (ay - y) - (cy - y) * (ax - x)) / area;
+  });
+  return ([x, y]: Vec2): Spot | null => {
+    let best: Omit<Spot, 'normal'> | null = null;
+    for (const number of cells[cell(y, y0, y1) * GRID + cell(x, x0, x1)]) {
+      const [m, t] = triangles[number];
+      const { positions: p, indices } = meshes[m];
+      const [i, j, k] = [indices[t] * 3, indices[t + 1] * 3, indices[t + 2] * 3];
+      const area = (p[j] - p[i]) * (p[k + 1] - p[i + 1]) - (p[j + 1] - p[i + 1]) * (p[k] - p[i]);
+      const a = ((p[j] - x) * (p[k + 1] - y) - (p[j + 1] - y) * (p[k] - x)) / area;
+      const b = ((p[k] - x) * (p[i + 1] - y) - (p[k + 1] - y) * (p[i] - x)) / area;
       const c = 1 - a - b;
       if (a < -1e-6 || b < -1e-6 || c < -1e-6) continue;
-      const z = a * az + b * bz + c * cz;
-      if (best === null || z > best) best = z;
+      const z = a * p[i + 2] + b * p[j + 2] + c * p[k + 2];
+      if (best === null || z > best.z) best = { z, mesh: m, corners: [i / 3, j / 3, k / 3], weights: [a, b, c] };
     }
-    return best;
+    if (!best) return null;
+    const { corners, weights, mesh } = best;
+    const { normals } = meshes[mesh];
+    return { ...best, normal: [0, 1, 2].map((axis) => corners.reduce((sum, v, n) => sum + weights[n] * normals[v * 3 + axis], 0)) as Vec3 };
   };
 }

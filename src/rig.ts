@@ -43,8 +43,13 @@ export interface Turn {
   steady?: boolean;
   /** For a hand or a finger, how much it closes, from 0 to 1. Only read by `spelled`, which writes the turns instead. */
   curl?: number;
+  /** For a drawing of the face, how much of it shows, from 0 to 1. A script writes the number alone. */
+  amount?: number;
 }
+/** What it does to each bone, and how much of each drawing of the face shows. */
 export type Pose = Record<string, Turn>;
+/** A pose as a script writes it. */
+export type Written = Record<string, Turn | number>;
 /** A movement, as poses taken `FPS` times per second. */
 export interface Animation {
   /** In seconds. */
@@ -68,6 +73,8 @@ export interface Rig {
 export interface Frame {
   points: Vec3[];
   turns: Quat[];
+  /** How much of each drawing of the face shows. */
+  amounts: Record<string, number>;
 }
 
 /** The points on one side of the body. */
@@ -246,10 +253,10 @@ export const mainBone = (binding: Binding, vertex: number) => ('bone' in binding
 
 // --- Where a pose puts the bones
 
-export const restFrame = (bones: Bone[]): Frame => ({ points: bones.map((b) => [...b.at]), turns: bones.map(() => STILL) });
+export const restFrame = (bones: Bone[]): Frame => ({ points: bones.map((b) => [...b.at]), turns: bones.map(() => STILL), amounts: {} });
 
 /** Moves a point from the rest pose along with a bone. */
-export const carry = ({ points, turns }: Frame, bones: Bone[], bone: number, p: Vec3): Vec3 =>
+export const carry = ({ points, turns }: Pick<Frame, 'points' | 'turns'>, bones: Bone[], bone: number, p: Vec3): Vec3 =>
   add(points[bone], rotate(turns[bone], sub(p, bones[bone].at)));
 
 /** The bones that bring this one to a point: the one before it, and the one before that. */
@@ -261,7 +268,7 @@ export function limbOf(bones: Bone[], bone: number): [number, number] | null {
 }
 
 /** The turns of both bones of a limb that bring the end of it to a point, as close as it can get. */
-function fold(bones: Bone[], bone: number, { points, turns }: Frame, target: Vec3, pole?: Vec3): [Quat, Quat] {
+function fold(bones: Bone[], bone: number, { points, turns }: Pick<Frame, 'points' | 'turns'>, target: Vec3, pole?: Vec3): [Quat, Quat] {
   const [top, middle] = limbOf(bones, bone)!;
   const [a, b, c] = [bones[top].at, bones[middle].at, bones[bone].at];
   const [upper, lower] = [length(sub(b, a)), length(sub(c, b))];
@@ -290,6 +297,7 @@ const hung = (q: Quat, hang: number): Quat => (hang ? times(partly(between(rotat
 export function frameOf(bones: Bone[], pose: Pose, sway?: (bone: number, point: Vec3, turn: Quat) => Quat): Frame {
   const own = bones.map(({ id }) => (pose[id]?.turn ? quatOf(pose[id].turn) : STILL));
   const out = restFrame(bones);
+  for (const [id, { amount }] of Object.entries(pose)) if (amount) out.amounts[id] = amount;
   const run = (swinging: boolean) => bones.forEach((b, i) => {
     const move = pose[b.id]?.move ?? [0, 0, 0];
     const parent = bones[b.parent];
@@ -361,8 +369,9 @@ export function closed(bones: Bone[], bone: number, pose: Pose): number {
   });
   return clamp(parts.reduce((sum, v) => sum + v, 0) / (all.length || 1));
 }
-/** The same pose with a turn for each finger instead of `curl`. What it says of a finger itself comes first. */
-export function spelled(bones: Bone[], pose: Pose): Pose {
+/** A pose of a script, with a turn for each finger instead of `curl`. What it says of a finger itself comes first. */
+export function spelled(bones: Bone[], written: Written): Pose {
+  const pose: Pose = Object.fromEntries(Object.entries(written).map(([id, t]) => [id, typeof t === 'number' ? { amount: t } : t]));
   const curls = Object.entries(pose).filter(([, t]) => t?.curl !== undefined);
   if (!curls.length) return pose;
   const out: Pose = {};
@@ -387,6 +396,8 @@ export function tidyPose(raw: unknown): Pose {
     }
     if (!kept.reach) delete kept.pole;
     if ((value as Turn).steady === true) kept.steady = true;
+    const { amount } = value as Turn;
+    if (Number.isFinite(amount) && round(clamp(amount!))) kept.amount = round(clamp(amount!));
     if (Object.keys(kept).length) out[id] = kept;
   }
   return out;
@@ -401,10 +412,11 @@ export function mirroredPose(bones: Bone[], pose: Pose): Pose {
     ...(reach && { reach: [-reach[0], reach[1], reach[2]] }),
     ...(pole && { pole: [-pole[0], pole[1], pole[2]] }),
   });
-  return tidyPose(Object.fromEntries(bones.flatMap((b) => {
+  const face = Object.entries(pose).filter(([, { amount }]) => amount);
+  return tidyPose(Object.fromEntries([...face, ...bones.flatMap((b): [string, Turn][] => {
     const from = pose[b.twin === undefined ? b.id : bones[b.twin].id];
     return from ? [[b.id, flip(from)]] : [];
-  })));
+  })]));
 }
 
 const NONE: Vec3 = [0, 0, 0];
@@ -413,6 +425,7 @@ export function blend(a: Pose, b: Pose, k: number): Pose {
   const way = (from: Vec3 = NONE, to: Vec3 = NONE) => from.map((v, i) => v + (to[i] - v) * k) as Vec3;
   return Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map((id) => {
     const [from, to] = [a[id] ?? {}, b[id] ?? {}];
+    if (from.amount || to.amount) return [id, { amount: (from.amount ?? 0) + ((to.amount ?? 0) - (from.amount ?? 0)) * k }];
     const reach = from.reach && to.reach ? way(from.reach, to.reach) : from.reach ?? to.reach;
     const pole = from.pole && to.pole ? way(from.pole, to.pole) : from.pole ?? to.pole;
     return [id, { turn: way(from.turn, to.turn), move: way(from.move, to.move), ...(reach && { reach }), ...(pole && { pole }), ...((from.steady || to.steady) && { steady: true }) }];
@@ -451,9 +464,10 @@ export function lowest(shapes: (Pick<Mesh, 'positions' | 'normals'> & { bones?: 
 }
 
 // --- The surface that follows them
+type Surface = Pick<Mesh, 'positions' | 'normals'>;
 
 /** How each bone moves space, three rows of four numbers per bone. */
-export function matrices(bones: Bone[], { points, turns }: Frame): Float64Array {
+export function matrices(bones: Bone[], { points, turns }: Pick<Frame, 'points' | 'turns'>): Float64Array {
   const out = new Float64Array(bones.length * 12);
   bones.forEach(({ at }, i) => {
     const columns = [rotate(turns[i], [1, 0, 0]), rotate(turns[i], [0, 1, 0]), rotate(turns[i], [0, 0, 1])];
@@ -466,8 +480,39 @@ export function matrices(bones: Bone[], { points, turns }: Frame): Float64Array 
   return out;
 }
 
+/** The drawings of the face that some shapes know, in the order of the script. */
+export const drawingsOf = (parts: { keys?: Record<string, unknown> }[]): string[] => [...new Set(parts.flatMap((p) => Object.keys(p.keys ?? {})))];
+
+/** Which numbers of a list a drawing changes, and by how much: most of a face stays still. */
+const changes = new WeakMap<Float32Array, { rest: Float32Array; at: Uint32Array; by: Float32Array }>();
+function changeOf(rest: Float32Array, drawing: Float32Array) {
+  const known = changes.get(drawing);
+  if (known?.rest === rest) return known;
+  const at: number[] = [];
+  for (let i = 0; i < rest.length; i++) if (Math.abs(drawing[i] - rest[i]) > 1e-6) at.push(i);
+  const change = { rest, at: Uint32Array.from(at), by: Float32Array.from(at, (i) => drawing[i] - rest[i]) };
+  changes.set(drawing, change);
+  return change;
+}
+
+/** A shape once the drawings of the face have changed it, or the shape itself when none does. */
+export function drawn<T extends Surface & { keys?: Record<string, Surface> }>(shape: T, amounts: Record<string, number>): Surface {
+  const shown = Object.entries(shape.keys ?? {}).filter(([name]) => amounts[name]);
+  if (!shown.length) return shape;
+  const mix = (of: 'positions' | 'normals') => {
+    const out = shape[of].slice();
+    for (const [name, key] of shown) {
+      const amount = amounts[name];
+      const { at, by } = changeOf(shape[of], key[of]);
+      for (let i = 0; i < at.length; i++) out[at[i]] += by[i] * amount;
+    }
+    return out;
+  };
+  return { positions: mix('positions'), normals: mix('normals') };
+}
+
 /** Writes where the surface goes. */
-export function deform({ positions: p, normals: n }: Pick<Mesh, 'positions' | 'normals'>, binding: Binding, m: Float64Array, positions: Float32Array, normals: Float32Array) {
+export function deform({ positions: p, normals: n }: Surface, binding: Binding, m: Float64Array, positions: Float32Array, normals: Float32Array) {
   const t = new Float64Array(12);
   const rigid = 'bone' in binding;
   if (rigid) for (let k = 0; k < 12; k++) t[k] = m[binding.bone * 12 + k];

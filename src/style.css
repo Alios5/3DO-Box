@@ -120,10 +120,17 @@ html, body, #root { height: 100%; margin: 0; overflow: hidden; }
 .axis-z > span { color: #3a88e8; }
 .value { display: grid; grid-template-columns: 82px minmax(0, 1fr) 42px 20px; align-items: center; gap: 4px; min-height: 28px; font-size: 12px; }
 .value > span { line-height: 1.2; }
+.face .value { grid-template-columns: 104px minmax(0, 1fr) 36px 20px; }
+.face .value + .value { margin-top: -4px; }
 .value .ant-slider { margin: 0 6px; }
 .value .ant-switch { justify-self: start; margin-left: 6px; }
 .value output { text-align: right; font-variant-numeric: tabular-nums; color: var(--ant-color-text-secondary); }
 .value .tool { min-width: 20px; height: 20px; }
+.rig-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--ant-color-border-secondary); }
+.voice { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: center; gap: 4px; margin: 0 -4px; }
+.voice > .tool:first-child { display: block; min-width: 0; padding: 0 8px; font-size: 12px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tuning { display: grid; justify-items: start; gap: 6px; padding: 2px 0 8px; }
+.tuning > .value { width: 100%; }
 .small { display: block; font-size: 12px; }
 .presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 4px; margin: 0 -4px; }
 .presets .tool { height: auto; padding: 6px 2px; gap: 4px; font-size: 12px; }

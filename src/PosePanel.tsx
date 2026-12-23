@@ -5,11 +5,12 @@ import { handsOf, problemOf } from './autorig.ts';
 import { useCommands } from './commands.tsx';
 import { digitsOf, type HandKind } from './fingers.ts';
 import { mirrorPose, setPose, type Project } from './project.ts';
-import { solved, type Bone, type Pose } from './rig.ts';
+import { drawingsOf, solved, type Bone, type Pose } from './rig.ts';
 import { Section } from './Section.tsx';
 import { settings, ui } from './settings.ts';
 import { useStore } from './store.ts';
 import { Value } from './Value.tsx';
+import { Voices } from './VoicePanel.tsx';
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -89,9 +90,34 @@ function Placing({ again }: { again: boolean }) {
   );
 }
 
-export function PosePanel({ project: { rig: { bones, poses, animations }, pose, source } }: { project: Project }) {
+/** How much of each drawing of the face shows. */
+function Face({ names, pose }: { names: string[]; pose: Pose }) {
+  const { draftPose, playing } = useStore(ui);
+  const shown = names.filter((id) => pose[id]);
+  const rest = Object.fromEntries(Object.entries(pose).filter(([id]) => !names.includes(id)));
+  const edit = (id: string, amount: number) => ({ ...pose, [id]: { amount } });
+  return (
+    <Section
+      id="face" title="Visage"
+      extra={!playing && shown.length > 0 && <Button size="small" type="text" onClick={() => setPose(rest)}>Au repos</Button>}
+    >
+      {playing ? <Typography.Text type="secondary" className="small">L’animation bouge le visage. Arrête-la pour le régler.</Typography.Text> : <div className="face">{names.map((id) => (
+        <Value
+          key={id} label={id.charAt(0).toUpperCase() + id.slice(1)} hint="0 % est le visage au repos" value={(draftPose ?? pose)[id]?.amount ?? 0} range={[0, 1]}
+          format={(v) => `${Math.round(v * 100)} %`} changed={Boolean(pose[id])}
+          onDrag={(v) => ui.set({ draftPose: edit(id, v) })}
+          onSet={(v) => { setPose(edit(id, v)); ui.set({ draftPose: null }); }}
+          onReset={() => setPose(edit(id, 0))}
+        />
+      ))}</div>}
+    </Section>
+  );
+}
+
+export function PosePanel({ project }: { project: Project }) {
+  const { rig: { bones, poses, animations }, pose, source } = project;
   const c = useCommands();
-  const { bone, boneAt, placing, playing, paused, speed } = useStore(ui);
+  const { bone, boneAt, placing, playing, speaking, paused, speed } = useStore(ui);
   const row = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     row.current?.scrollIntoView({ block: 'nearest' });
@@ -122,8 +148,14 @@ export function PosePanel({ project: { rig: { bones, poses, animations }, pose, 
     ui.set({ playing: null, bone: id, boneAt: { x: innerWidth, y: top } });
   };
   const moves = Object.entries(animations);
+  // By name, the mouths, the looks, the eyebrows and the eyes are each together.
+  const faces = drawingsOf(source).sort((a, b) => a.localeCompare(b, 'fr'));
   return (
     <>
+      <div className="rig-head">
+        <span>{bones.length > 1 ? `${bones.length} os` : '1 os'}</span>
+        <Button size="small" title="Remettre les articulations en place, ou ajouter des os aux doigts" onClick={() => c.placeSkeleton()}>Refaire le squelette…</Button>
+      </div>
       <Section id="animations" title="Animations" extra={playing && <Button size="small" type="text" onClick={() => c.play(null)}>Arrêter</Button>}>
         {moves.length ? (
           <div className="presets" role="group" aria-label="Animations">
@@ -132,7 +164,7 @@ export function PosePanel({ project: { rig: { bones, poses, animations }, pose, 
             ))}
           </div>
         ) : <Typography.Text type="secondary">Aucune animation. Demande à Claude, par exemple : « Fais-le marcher ».</Typography.Text>}
-        {playing && (
+        {(playing || speaking) && (
           <>
             <Value
               label="Vitesse" hint="100 % est la vraie vitesse du mouvement" value={speed} range={[0.1, 2]} format={(v) => `${Math.round(v * 100)} %`} changed={speed !== 1}
@@ -143,6 +175,8 @@ export function PosePanel({ project: { rig: { bones, poses, animations }, pose, 
         )}
       </Section>
 
+      <Voices project={project} />
+
       <Section id="poses" title="Poses">
         <div className="presets" role="group" aria-label="Poses">
           <button type="button" className="tool" aria-pressed={!playing && !Object.keys(pose).length} onClick={() => take({})}>Au repos</button>
@@ -152,6 +186,8 @@ export function PosePanel({ project: { rig: { bones, poses, animations }, pose, 
         </div>
         <Button size="small" disabled={!Object.keys(pose).length || playing !== null} onClick={mirrorPose}>Inverser gauche et droite</Button>
       </Section>
+
+      {faces.length > 0 && <Face names={faces} pose={pose} />}
 
       <Section id="bones" title="Os">
         <Typography.Text type="secondary" className="small">Clique sur un os, ici ou sur le personnage, pour le régler.</Typography.Text>
@@ -165,7 +201,6 @@ export function PosePanel({ project: { rig: { bones, poses, animations }, pose, 
             </li>
           ))}
         </ul>
-        <Button size="small" onClick={() => c.placeSkeleton()}>Refaire le squelette…</Button>
       </Section>
     </>
   );

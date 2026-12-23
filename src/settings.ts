@@ -76,6 +76,8 @@ export const ui = createStore<{
   placing: { markers: Markers; sure: boolean; fingers: boolean } | null;
   /** The animation that plays, instead of the pose. */
   playing: string | null;
+  /** The voice being heard, by its name. */
+  speaking: string | null;
   paused: boolean;
   /** 1 is its real speed. */
   speed: number;
@@ -92,4 +94,4 @@ export const ui = createStore<{
   activity: string;
   url: string;
   serverProblem: string;
-}>({ mode: 'model', bone: null, boneAt: null, draftPose: null, placing: null, playing: null, paused: false, speed: 1, tool: 'select', selected: [], isolated: null, frame: null, draft: null, spin: false, activity: '', url: '', serverProblem: '' });
+}>({ mode: 'model', bone: null, boneAt: null, draftPose: null, placing: null, playing: null, speaking: null, paused: false, speed: 1, tool: 'select', selected: [], isolated: null, frame: null, draft: null, spin: false, activity: '', url: '', serverProblem: '' });

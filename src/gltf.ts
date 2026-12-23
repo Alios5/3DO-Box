@@ -2,8 +2,9 @@
 import type { Layers, Quat } from './adjust.ts';
 import { chosenFor, originOf, styleOf, type Look } from './look.ts';
 import { sub, type Vec3 } from './mesh.ts';
-import { back, bind, createSprings, poseAt, rotate, times, type Animation, type Bone, type Frame, type Rig } from './rig.ts';
+import { back, bind, createSprings, drawingsOf, poseAt, rotate, times, type Animation, type Bone, type Frame, type Rig } from './rig.ts';
 import type { Part } from './shapes.ts';
+import { canSpeak, mouthAt, spoken, type Voice } from './voice.ts';
 
 /** The file counts in metres: the character, 100 units tall here, is 1 metre tall there. */
 const METRE = 0.01;
@@ -23,6 +24,8 @@ export interface Character {
   parts: Part[];
   layers: Layers;
   rig: Rig;
+  /** Each one becomes a movement of the mouth, with the animation that goes with it. The file can't hold the sound. */
+  voices?: Voice[];
   look: Look;
   /** Whether it comes from an imported model, which is realistic unless told otherwise. */
   imported: boolean;
@@ -64,7 +67,10 @@ function local(bones: Bone[], { points, turns }: Frame, i: number): { point: Vec
   return { point: rotate(undo, sub(points[i], points[parent])), turn: times(undo, turns[i]) };
 }
 
-export function writeGlb({ name, parts: all, layers, rig: { bones, animations }, look, imported, pictures }: Character): Uint8Array<ArrayBuffer> {
+/** The drawings of the face that change a shape. One laid on a face also knows those that leave its own place alone. */
+const drawingsIn = (part: Part) => drawingsOf([part]).filter((id) => part.keys![id].positions.some((v, i) => Math.abs(v - part.positions[i]) > 1e-3));
+
+export function writeGlb({ name, parts: all, layers, rig: { bones, animations }, voices = [], look, imported, pictures }: Character): Uint8Array<ArrayBuffer> {
   const parts = visibleParts(all, layers);
   if (!parts.length) throw new Error('Il n’y a aucune forme visible à exporter.');
 
@@ -180,6 +186,15 @@ export function writeGlb({ name, parts: all, layers, rig: { bones, animations },
       if (length > 1e-6) for (let k = 0; k < 3; k++) units[i + k] /= length;
       else units.set([0, 1, 0], i);
     }
+    // The drawings of the face, as what each of them adds to the shape.
+    const drawings = drawingsIn(part);
+    const targets = drawings.map((id) => {
+      const key = part.keys![id];
+      return {
+        POSITION: accessor(key.positions.map((v, i) => (v - positions[i]) * METRE), 'VEC3', 3, { target: VERTICES, bounds: true }),
+        NORMAL: accessor(key.normals.map((v, i) => v - units[i]), 'VEC3', 3, { target: VERTICES }),
+      };
+    });
     const attributes: Record<string, number> = {
       POSITION: accessor(positions.map((v) => v * METRE), 'VEC3', 3, { target: VERTICES, bounds: true }),
       NORMAL: accessor(units, 'VEC3', 3, { target: VERTICES }),
@@ -203,23 +218,32 @@ export function writeGlb({ name, parts: all, layers, rig: { bones, animations },
       attributes.WEIGHTS_0 = accessor(weights, 'VEC4', 4, { target: VERTICES });
     }
     const list = count < 65535 ? new Uint16Array(indices) : indices;
-    return { name: part.id, primitives: [{ attributes, indices: accessor(list, 'SCALAR', 1, { target: TRIANGLES }), material: materialOf(part) }] };
+    return {
+      name: part.id,
+      primitives: [{ attributes, indices: accessor(list, 'SCALAR', 1, { target: TRIANGLES }), material: materialOf(part), ...(targets.length && { targets }) }],
+      ...(targets.length && { weights: drawings.map(() => 0), extras: { targetNames: drawings } }),
+    };
   });
   const shapes = meshes.map((mesh, i) => nodes.push({ name: mesh.name, mesh: i, ...(skins && { skin: 0 }) }) - 1);
   // What follows a skeleton is placed by it alone, and stands next to it. The rest goes inside the character.
   nodes[0].children = skins ? roots : shapes;
 
   // --- Its movements
-  const movements = !bones.length ? [] : Object.entries(animations).map(([label, animation]) => {
+  const faces = parts.map(drawingsIn);
+  const drawings = drawingsOf(parts);
+  const said = canSpeak(drawings) ? voices.map((v) => ({ label: `Voix : ${v.name}`, animation: spoken(v, drawings, animations), alone: v.with === undefined || !animations[v.with] })) : [];
+  const mouth = Object.keys(said.length ? mouthAt(voices[0], drawings, 0) : {});
+  const movements = !bones.length ? [] : [...Object.entries(animations).map(([label, animation]) => ({ label, animation, alone: false })), ...said].map(({ label, animation, alone }) => {
     const { times: moments, frames } = bake(bones, animation);
     const input = accessor(new Float32Array(moments), 'SCALAR', 1, { bounds: true });
     const samplers: object[] = [];
     const channels: object[] = [];
     const add = (node: number, path: string, data: Float32Array, type: string, width: number) => {
       samplers.push({ input, output: accessor(data, type, width), interpolation: 'LINEAR' });
-      channels.push({ sampler: samplers.length - 1, target: { node: FIRST + node, path } });
+      channels.push({ sampler: samplers.length - 1, target: { node, path } });
     };
-    bones.forEach((b, i) => {
+    // A mouth alone leaves the body free, for a game to play it on top of another movement.
+    if (!alone) bones.forEach((b, i) => {
       const places = frames.map((f) => local(bones, f, i));
       const rest = b.parent < 0 ? b.at : sub(b.at, bones[b.parent].at);
       const turns = new Float32Array(places.length * 4);
@@ -232,10 +256,15 @@ export function writeGlb({ name, parts: all, layers, rig: { bones, animations },
         turns.set(last, k * 4);
       });
       // Every bone gets its turn, so that nothing is left over from the movement before.
-      add(i, 'rotation', turns, 'VEC4', 4);
+      add(FIRST + i, 'rotation', turns, 'VEC4', 4);
       if (places.some(({ point }) => point.some((v, k) => Math.abs(v - rest[k]) > 1e-4))) {
-        add(i, 'translation', new Float32Array(places.flatMap(({ point }) => metres(point))), 'VEC3', 3);
+        add(FIRST + i, 'translation', new Float32Array(places.flatMap(({ point }) => metres(point))), 'VEC3', 3);
       }
+    });
+    // As with the bones, a movement without any expression puts the face back at rest.
+    faces.forEach((drawings, i) => {
+      if (alone && !drawings.some((id) => mouth.includes(id))) return;
+      if (drawings.length) add(shapes[i], 'weights', new Float32Array(frames.flatMap(({ amounts }) => drawings.map((id) => amounts[id] ?? 0))), 'SCALAR', 1);
     });
     // The character moves on the spot: a game needs to know how fast it should go.
     return { name: label, samplers, channels, extras: { loop: animation.loop, travel: animation.travel * METRE } };

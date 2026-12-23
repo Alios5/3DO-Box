@@ -151,7 +151,7 @@ function LayerList({ project: { source, layers } }: { project: Project }) {
   const removed = Object.values(layers).filter((a) => a.removed).length;
 
   const pick = (id: string, e: React.MouseEvent) => {
-    if (mode === 'pose') ui.set({ mode: 'model', tool: 'select', bone: null, playing: null });
+    if (mode === 'pose') ui.set({ mode: 'model', tool: 'select', bone: null, playing: null, speaking: null });
     const from = e.shiftKey && anchor.current ? ids.indexOf(anchor.current) : -1;
     if (from >= 0) {
       const to = ids.indexOf(id);

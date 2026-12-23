@@ -8,10 +8,12 @@ import { palmOf } from './fingers.ts';
 import { chosenFor, LIGHT, originOf, styleOf, type Light, type Look as Appearance } from './look.ts';
 import { boundsOf as boxOf, centreOf, cross, sub, type Vec3 } from './mesh.ts';
 import { dress, realMaterial, STUDIO_LIGHT, studioCube } from './real.ts';
-import { back, bind, carry, createSprings, deform, frameOf, limbOf, mainBone, matrices, playback, poseAt, rotate, times, type Animation, type Binding, type Bone, type Frame, type Pose, type Rig, type Side } from './rig.ts';
+import { back, bind, carry, createSprings, deform, drawingsOf, drawn, frameOf, limbOf, mainBone, matrices, playback, poseAt, rotate, times, type Animation, type Binding, type Bone, type Frame, type Pose, type Rig, type Side } from './rig.ts';
 import type { Draft, Frame as Area, Settings, Tool } from './settings.ts';
 import type { Part } from './shapes.ts';
 import { VIEWS, type Silhouette, type ViewName } from './silhouette.ts';
+import { speechTime } from './speech.ts';
+import { speaking, type Voice } from './voice.ts';
 
 const SHOT = 768;
 const SHOT_BACKGROUND = 0x1d2429;
@@ -54,6 +56,8 @@ export interface Scene {
   posing: boolean;
   /** The movement to play while posing, instead of the pose. */
   playing: Animation | null;
+  /** The voice being heard, which moves the mouth on top of it. */
+  voice: Voice | null;
   paused: boolean;
   speed: number;
   bone: string | null;
@@ -85,13 +89,15 @@ interface Node {
   half: Vec3;
   /** What its material currently shows. */
   paint: string;
-  /** Whether its surface is bent by the skeleton right now. */
+  /** Whether its surface is bent by the skeleton, or changed by the face, right now. */
   bent: boolean;
   wires?: Mesh3D;
 }
 
 type Viewport = Awaited<ReturnType<typeof createViewport>>;
+/** The scene on screen, and how many were asked for: one that is ready late, and already given up, must not replace it. */
 let current: Viewport | null = null;
+let asked = 0;
 export const getViewport = () => current;
 
 const lines = (positions: ArrayLike<number>, indices: ArrayLike<number> | undefined, color: string | number, alpha = 1) =>
@@ -166,6 +172,7 @@ export async function createViewport(
     pose(pose: Pose): void;
   },
 ) {
+  const turn = ++asked;
   const app = new Application();
   await app.init({ resizeTo: host, backgroundAlpha: 0, antialias: true, autoDensity: true, resolution: devicePixelRatio });
   host.appendChild(app.canvas);
@@ -305,7 +312,10 @@ export async function createViewport(
   let stale = false;
   /** Seconds since the animation started. */
   let clock = 0;
-  const poseNow = () => (scene?.playing ? poseAt(scene.playing, playback(scene.playing, clock).time) : dragged ?? scene?.pose ?? {});
+  const poseNow = () => {
+    const pose = scene?.playing ? poseAt(scene.playing, playback(scene.playing, clock).time) : dragged ?? scene?.pose ?? {};
+    return scene?.voice ? speaking(pose, scene.voice, drawingsOf(scene.rest), speechTime()) : pose;
+  };
 
   const bindingOf = (rest: Part): Binding => {
     let found = bindings.get(rest);
@@ -330,6 +340,17 @@ export async function createViewport(
     });
     node.bent = false;
   };
+  /** Shows the expression of the face on a shape that keeps its place: rigid, or drawn on a rigid one. */
+  const express = (node: Node, amounts: Frame['amounts']) => {
+    const { part, centre } = node;
+    const now = drawn(part, amounts);
+    if (now === part) return unbend(node);
+    write(node, (positions, normals) => {
+      for (let i = 0; i < positions.length; i++) positions[i] = now.positions[i] - centre[i % 3];
+      normals.set(now.normals);
+    });
+    node.bent = true;
+  };
 
   /** Puts every shape where the bones say, or back at rest. */
   const stand = (now: Frame | null) => {
@@ -351,16 +372,17 @@ export async function createViewport(
       // A drawing on a rigid shape is already carried by it.
       if (below !== undefined && solid.has(below)) {
         solid.set(id, solid.get(below)!);
+        express(node, now.amounts);
         place(node, a);
       } else if (below === undefined && 'bone' in binding) {
-        unbend(node);
+        express(node, now.amounts);
         solid.set(id, binding.bone);
         const [move, turn] = [a.move ?? [0, 0, 0], now.turns[binding.bone]];
         node.mesh.position.set(...carry(now, bones, binding.bone, [0, 1, 2].map((k) => node.centre[k] + move[k]) as Vec3));
         node.mesh.quaternion.set(...times(turn, quatOf(a.turn)));
         node.mesh.scale.set(...(a.scale ?? [1, 1, 1]));
       } else {
-        write(node, (positions, normals) => deform(part, binding, moves, positions, normals));
+        write(node, (positions, normals) => deform(drawn(part, now.amounts), binding, moves, positions, normals));
         node.bent = true;
         node.mesh.position.set(0, 0, 0);
         node.mesh.quaternion.set(0, 0, 0, 1);
@@ -382,11 +404,11 @@ export async function createViewport(
 
   const animate = (seconds: number) => {
     if (!scene?.posing) return;
-    const { playing, paused, speed } = scene;
-    const running = playing && !paused;
+    const { playing, voice, paused, speed } = scene;
+    const running = (playing || voice) && !paused;
     if (!running && !stale && springs.calm) return;
     stale = false;
-    if (running) {
+    if (running && playing) {
       const { round } = playback(playing, clock);
       clock += seconds * speed;
       // Back at the start of a movement that doesn't loop, nothing should swing from the jump.
@@ -412,10 +434,10 @@ export async function createViewport(
 
   /** Shows the bones, and puts the handles on the chosen one. */
   const showSkeleton = () => {
-    const { posing, playing, rig: { bones }, tool, accent, dark } = scene!;
+    const { posing, playing, voice, rig: { bones }, tool, accent, dark } = scene!;
     const chosen = playing ? -1 : bones.findIndex((b) => b.id === scene!.bone);
     skeleton.forEach((mesh, i) => {
-      mesh.visible = posing && !playing;
+      mesh.visible = posing && !playing && !voice;
       const material = mesh.material as FlatMaterial;
       material.baseColor = i === chosen ? accent : dark ? 0xffffff : 0x303030;
       material.alpha = i === chosen ? 0.9 : 0.4;
@@ -541,8 +563,8 @@ export async function createViewport(
           // Without a light of its own in the file, a shape glows in its own colours.
           emissive: { color: own?.color ?? common.baseColor, texture: skinOf(own ? maps?.glow : worn?.bitmap, 'real') },
         });
-      } else if (part.flat) mesh.material = new FlatMaterial(common);
-      else mesh.material = new ToonMaterial({ ...common, outline: mode === 'opaque', bands: shading === 'clay' ? 5 : 1, specularSize: -1, rimIntensity: 0 });
+      } else if (part.flat && !part.shaded) mesh.material = new FlatMaterial(common);
+      else mesh.material = new ToonMaterial({ ...common, outline: mode === 'opaque' && !part.flat, bands: shading === 'clay' ? 5 : 1, specularSize: -1, rimIntensity: 0 });
     }
     finish();
     old?.destroy();
@@ -562,7 +584,7 @@ export async function createViewport(
     }
     nodes = new Map();
     const byId = new Map(parts.map((p) => [p.id, p]));
-    const bends = (part: Part) => rig.bones.length > 0 && !(stiff(part) && (part.on === undefined || stiff(byId.get(part.on)!)));
+    const bends = (part: Part) => rig.bones.length > 0 && (Boolean(part.keys) || !(stiff(part) && (part.on === undefined || stiff(byId.get(part.on)!))));
     for (const part of parts) {
       const centre = centreOf(part);
       const half: Vec3 = [0, 0, 0];
@@ -954,6 +976,6 @@ export async function createViewport(
       app.destroy({ removeView: true }, { children: true });
     },
   };
-  current = viewport as Viewport;
+  if (turn === asked) current = viewport as Viewport;
   return viewport;
 }

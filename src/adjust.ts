@@ -110,20 +110,25 @@ function transformed(part: Part, centre: Vec3, { move = [0, 0, 0], turn, scale =
   const [a, b, c] = rowsOf(quatOf(turn));
   const [sx, sy, sz] = scale;
   const [ox, oy, oz] = [0, 1, 2].map((k) => centre[k] + move[k]);
-  const positions = part.positions.slice();
-  const normals = part.normals.slice();
-  for (let i = 0; i < positions.length; i += 3) {
-    const x = (positions[i] - centre[0]) * sx, y = (positions[i + 1] - centre[1]) * sy, z = (positions[i + 2] - centre[2]) * sz;
-    positions[i] = ox + a[0] * x + a[1] * y + a[2] * z;
-    positions[i + 1] = oy + b[0] * x + b[1] * y + b[2] * z;
-    positions[i + 2] = oz + c[0] * x + c[1] * y + c[2] * z;
-    const u = normals[i] / sx, v = normals[i + 1] / sy, w = normals[i + 2] / sz;
-    const length = Math.sqrt(u * u + v * v + w * w) || 1;
-    normals[i] = (a[0] * u + a[1] * v + a[2] * w) / length;
-    normals[i + 1] = (b[0] * u + b[1] * v + b[2] * w) / length;
-    normals[i + 2] = (c[0] * u + c[1] * v + c[2] * w) / length;
-  }
-  return { ...part, positions, normals };
+  const apply = (of: Pick<Part, 'positions' | 'normals'>) => {
+    const positions = of.positions.slice();
+    const normals = of.normals.slice();
+    for (let i = 0; i < positions.length; i += 3) {
+      const x = (positions[i] - centre[0]) * sx, y = (positions[i + 1] - centre[1]) * sy, z = (positions[i + 2] - centre[2]) * sz;
+      positions[i] = ox + a[0] * x + a[1] * y + a[2] * z;
+      positions[i + 1] = oy + b[0] * x + b[1] * y + b[2] * z;
+      positions[i + 2] = oz + c[0] * x + c[1] * y + c[2] * z;
+      const u = normals[i] / sx, v = normals[i + 1] / sy, w = normals[i + 2] / sz;
+      const length = Math.sqrt(u * u + v * v + w * w) || 1;
+      normals[i] = (a[0] * u + a[1] * v + a[2] * w) / length;
+      normals[i + 1] = (b[0] * u + b[1] * v + b[2] * w) / length;
+      normals[i + 2] = (c[0] * u + c[1] * v + c[2] * w) / length;
+    }
+    return { positions, normals };
+  };
+  // What the face can look like moves along.
+  const keys = part.keys && Object.fromEntries(Object.entries(part.keys).map(([name, key]) => [name, apply(key)]));
+  return { ...part, ...apply(part), ...(keys && { keys }) };
 }
 
 /** The shapes as the user left them. */
