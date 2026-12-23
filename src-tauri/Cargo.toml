@@ -2,13 +2,17 @@
 name = "threedo-box"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
 axum = "0.8"
+base64 = "0.23"
+rfd = "0.18.0"
 rmcp = { version = "3.17", features = ["server", "transport-streamable-http-server"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }
 tokio = { version = "1", features = ["net", "sync", "time"] }

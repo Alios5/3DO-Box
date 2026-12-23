@@ -14,13 +14,18 @@ const palettes = {
   },
 };
 
-export function themeFor(mode: keyof typeof palettes): ThemeConfig {
+/** The main colours to choose from. Gold is the one of the original theme. */
+export const ACCENTS: Record<string, string> = {
+  '#c78800': 'Or', '#d9562b': 'Corail', '#c2417c': 'Framboise', '#7a5af0': 'Violet', '#2f7fd6': 'Bleu', '#1f9166': 'Vert',
+};
+
+export function themeFor(mode: keyof typeof palettes, accent: string): ThemeConfig {
   const c = palettes[mode];
   return {
     algorithm: mode === 'dark' ? theme.darkAlgorithm : theme.defaultAlgorithm,
     token: {
-      colorPrimary: '#c78800',
-      colorLink: '#c78800',
+      colorPrimary: accent,
+      colorLink: accent,
       colorError: c.destructive,
       colorBgBase: c.background,
       colorTextBase: c.foreground,

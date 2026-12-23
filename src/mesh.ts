@@ -48,6 +48,44 @@ function finish(points: Vec3[], indices: number[]): Mesh {
   };
 }
 
+/** For each vertex, the first one at the same place. Files repeat a vertex wherever its image is cut. */
+export function weld(positions: Float32Array): Uint32Array {
+  const count = positions.length / 3;
+  const size = 2 ** Math.ceil(Math.log2(count * 2 + 1));
+  const table = new Int32Array(size).fill(-1);
+  const bits = new Int32Array(positions.map((v) => v + 0).buffer); // -0 becomes 0
+  return new Uint32Array(count).map((_, i) => {
+    let slot = Math.imul(bits[i * 3], 73856093) ^ Math.imul(bits[i * 3 + 1], 19349663) ^ Math.imul(bits[i * 3 + 2], 83492791);
+    slot = (slot ^ (slot >>> 15)) & (size - 1);
+    for (; table[slot] >= 0; slot = (slot + 1) & (size - 1)) {
+      const j = table[slot];
+      if (bits[j * 3] === bits[i * 3] && bits[j * 3 + 1] === bits[i * 3 + 1] && bits[j * 3 + 2] === bits[i * 3 + 2]) return j;
+    }
+    table[slot] = i;
+    return i;
+  });
+}
+
+/** Normals for a surface that has none, the same for all vertices at one place. */
+export function smoothNormals(p: Float32Array, indices: Uint32Array): Float32Array {
+  const first = weld(p);
+  const sum = new Float64Array(p.length);
+  for (let t = 0; t < indices.length; t += 3) {
+    const [a, b, c] = [indices[t] * 3, indices[t + 1] * 3, indices[t + 2] * 3];
+    const n = cross([p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]], [p[c] - p[a], p[c + 1] - p[a + 1], p[c + 2] - p[a + 2]]);
+    for (let k = 0; k < 3; k++) {
+      const v = first[indices[t + k]] * 3;
+      for (let j = 0; j < 3; j++) sum[v + j] += n[j];
+    }
+  }
+  const out = new Float32Array(p.length);
+  first.forEach((v, i) => {
+    const length = Math.hypot(sum[v * 3], sum[v * 3 + 1], sum[v * 3 + 2]);
+    for (let j = 0; j < 3; j++) out[i * 3 + j] = length ? sum[v * 3 + j] / length : j === 1 ? 1 : 0;
+  });
+  return out;
+}
+
 /** Joins rings of points, listed counter-clockwise around the direction of travel, into a closed surface. */
 export function skin(source: Vec3[][]): Mesh {
   const n = source[0].length;
@@ -119,6 +157,22 @@ export function mirrored<T extends Mesh>(mesh: T): T {
   return { ...mesh, positions: mesh.positions.map(flipX), normals: mesh.normals.map(flipX), indices };
 }
 
+/** The lowest and highest corners of the box around a mesh. */
+export function boundsOf({ positions }: Pick<Mesh, 'positions'>): [Vec3, Vec3] {
+  const low = [Infinity, Infinity, Infinity];
+  const high = [-Infinity, -Infinity, -Infinity];
+  positions.forEach((v, i) => {
+    if (v < low[i % 3]) low[i % 3] = v;
+    if (v > high[i % 3]) high[i % 3] = v;
+  });
+  return [low as Vec3, high as Vec3];
+}
+
+export function centreOf(mesh: Mesh): Vec3 {
+  const [low, high] = boundsOf(mesh);
+  return low.map((v, k) => (v + high[k]) / 2) as Vec3;
+}
+
 /** A smooth curve through the points, whatever their number of coordinates. */
 export function curve(points: readonly number[][], steps: number): number[][] {
   const at = (i: number) => points[Math.max(0, Math.min(points.length - 1, i))];
@@ -138,20 +192,9 @@ export function curve(points: readonly number[][], steps: number): number[][] {
 
 const turn = (a: Vec2, b: Vec2, c: Vec2) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
 
-/** Cuts a flat outline into small triangles facing +z. Returns null when the outline crosses itself. */
-export function fill(outline: Vec2[], maxEdge: number): { points: Vec2[]; indices: number[] } | null {
-  const points = outline.filter((p, i) => {
-    const q = outline[(i + 1) % outline.length];
-    return Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-6;
-  });
-  const area = points.reduce((sum, p, i) => {
-    const q = points[(i + 1) % points.length];
-    return sum + p[0] * q[1] - q[0] * p[1];
-  }, 0);
-  if (area < 0) points.reverse();
-
-  // Ear clipping: cuts off, one by one, corners that contain no other point.
-  let triangles: number[][] = [];
+/** Cuts a flat outline, listed counter-clockwise, into triangles by clipping its corners one by one. Null when it crosses itself. */
+export function ears(points: Vec2[]): number[][] | null {
+  const triangles: number[][] = [];
   const left = points.map((_, i) => i);
   while (left.length > 2) {
     const ear = left.findIndex((_, k) => {
@@ -166,6 +209,24 @@ export function fill(outline: Vec2[], maxEdge: number): { points: Vec2[]; indice
     triangles.push([-1, 0, 1].map((o) => left[(ear + o + left.length) % left.length]));
     left.splice(ear, 1);
   }
+  return triangles;
+}
+
+/** Cuts a flat outline into small triangles facing +z. Returns null when the outline crosses itself. */
+export function fill(outline: Vec2[], maxEdge: number): { points: Vec2[]; indices: number[] } | null {
+  const points = outline.filter((p, i) => {
+    const q = outline[(i + 1) % outline.length];
+    return Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-6;
+  });
+  const area = points.reduce((sum, p, i) => {
+    const q = points[(i + 1) % points.length];
+    return sum + p[0] * q[1] - q[0] * p[1];
+  }, 0);
+  if (area < 0) points.reverse();
+
+  const cut = ears(points);
+  if (!cut) return null;
+  let triangles = cut;
 
   // An edge is cut the same way in both triangles that share it, so no gap can open.
   const middles = new Map<string, number>();

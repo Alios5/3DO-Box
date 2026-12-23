@@ -36,6 +36,25 @@ test('finds the character, ignores specks, and measures it in units', () => {
   assert.deepEqual(measure(s, { y0: 25, rows: 1, y1: 25, x0: 0 })[0].spans, [[5, 15]]);
 });
 
+test('keeps white clothes on a white background, without the shadow on the ground', () => {
+  const [w, h] = [400, 400];
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      // A shadow that fades out around the feet, and a shirt eight levels darker than the background.
+      let v = 238 - 45 * Math.max(0, 1 - Math.hypot((x - 200) / 160, (y - 340) / 50));
+      if (x >= 150 && x < 250 && y >= 60 && y < 340) v = y < 120 || y >= 300 ? 60 : 224;
+      rgba.set([v, v, v, 255], (y * w + x) * 4);
+    }
+  }
+  const s = silhouette(extractMask(rgba, w, h), w, h);
+  assert.deepEqual([s.top, s.bottom], [60, 340]);
+  for (const { y, spans } of measure(s, { y0: 5, y1: 95, rows: 19 })) {
+    assert.equal(spans.length, 1, `y = ${y}`);
+    assert.ok(Math.abs(spans[0][0] + 17.9) < 1 && Math.abs(spans[0][1] - 17.9) < 1, `y = ${y} : ${spans[0]}`);
+  }
+});
+
 test('reads transparent images and reports cropped or empty ones', () => {
   const rgba = new Uint8ClampedArray(20 * 20 * 4);
   assert.throws(() => silhouette(extractMask(rgba, 20, 20), 20, 20), /Aucun personnage/);

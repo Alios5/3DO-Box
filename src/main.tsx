@@ -4,6 +4,8 @@ import fr from 'antd/locale/fr_FR';
 import { useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
+import { settings } from './settings.ts';
+import { useStore } from './store.ts';
 import { themeFor } from './theme.ts';
 import './style.css';
 
@@ -14,11 +16,15 @@ const onSystemChange = (listener: () => void) => {
 };
 
 function Root() {
-  const dark = useSyncExternalStore(onSystemChange, () => systemDark.matches);
+  const { theme, accent } = useStore(settings);
+  const system = useSyncExternalStore(onSystemChange, () => systemDark.matches);
+  const dark = theme === 'system' ? system : theme === 'dark';
+  // Scroll bars and native controls follow too.
+  document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
   return (
-    <ConfigProvider locale={fr} theme={themeFor(dark ? 'dark' : 'light')}>
-      <AntApp className="app">
-        <App />
+    <ConfigProvider locale={fr} theme={themeFor(dark ? 'dark' : 'light', accent)}>
+      <AntApp className="app" message={{ top: 100 }}>
+        <App dark={dark} />
       </AntApp>
     </ConfigProvider>
   );

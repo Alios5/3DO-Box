@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [
-      { "title": "3DO-Box", "width": 1360, "height": 860, "minWidth": 1000, "minHeight": 640, "dragDropEnabled": false }
+      { "title": "3DO-Box", "width": 1360, "height": 860, "minWidth": 1000, "minHeight": 640, "dragDropEnabled": false, "decorations": false }
     ],
     "security": {
       "csp": {

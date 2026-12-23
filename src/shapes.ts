@@ -1,17 +1,62 @@
 // The functions a character script can call. They run inside the sandbox worker.
-import { cross, curve, facing, fill, mirrored, shell, skin, sub, type Mesh, type Vec2, type Vec3 } from './mesh.ts';
+import { namesOf, posesOf, readMarkers, skeletonOf, tieHands, tieHead, type MarkerOptions } from './autorig.ts';
+import { clip, closeHoles, colorOf, pick, piecesOf, raise, refine, suiting, thicken, type Curve, type Piece, type Plane, type Triangle } from './cut.ts';
+import { LIMITS, MATERIAL_KEYS, tidyMaterial, type Material } from './look.ts';
+import { centreOf, cross, curve, facing, fill, mirrored, shell, skin, sub, type Mesh, type Vec2, type Vec3 } from './mesh.ts';
+import { curling, FPS, limbOf, spelled, tidyPose, type Animation, type Bone, type Markers, type Pose, type Rig, type Spring, type Turn } from './rig.ts';
 
 export interface Part extends Mesh {
+  /** The name, with a number when several shapes share it. */
+  id: string;
   name: string;
   color: string;
   /** Drawn in its plain colour, without shading nor outline. */
   flat?: boolean;
+  /** For a layer, the id of the shape below. */
+  on?: string;
+  /** The id of the same shape on the other side of the body. */
+  twin?: string;
+  /** What covers a shape that comes from an imported model. */
+  surface?: Surface;
+  /** What the file of an imported model says it is made of. */
+  origin?: Partial<Material>;
+  /** What the script says it is made of. */
+  material?: Partial<Material>;
+  /** For what a script takes from the model: the number of the shape it comes from. */
+  from?: number;
+  /** The only bones it may follow. A single one keeps it rigid. */
+  bones?: string[];
 }
+export interface Surface {
+  /** Multiplies the image and the colours below. */
+  tint: string;
+  alpha: number;
+  mode: 'opaque' | 'mask' | 'blend';
+  cutoff: number;
+  doubleSided: boolean;
+  /** Where each vertex falls on the image. */
+  uvs?: Float32Array;
+  bitmap?: ImageBitmap;
+  /** The same image, small, to find colours without a graphics card. */
+  pixels?: { width: number; height: number; data: Uint8ClampedArray };
+  /** One colour per vertex, red, green, blue and opacity. */
+  colors?: Float32Array;
+  /** The other images: metal and roughness, bumps, soft shadows, and light of its own. */
+  maps?: Partial<Record<MapName, ImageBitmap>>;
+  /** What multiplies the image of metal and roughness. */
+  factors?: { metal: number; rough: number };
+  /** The light of its own, as in the file. */
+  glow?: { color: string; strength: number };
+}
+
+export type MapName = 'gloss' | 'relief' | 'shade' | 'glow';
 
 interface Common {
   name: string;
   color: string;
   segments?: number;
+  material?: Partial<Material>;
+  bone?: string | string[];
   /** Also adds the same shape on the other side of the body (x becomes -x). */
   mirror?: boolean;
 }
@@ -28,12 +73,17 @@ export interface Slice {
 type Limb = [number, number, number, number];
 
 const MAX_VERTICES = 500_000;
+const MAX_BONES = 100;
+const MAX_SECONDS = 20;
 /** Layers float just above the surface, each one a little higher than the previous one. */
 const LAYER_BASE = 0.15;
 const LAYER_STEP = 0.04;
 const LAYER_EDGE = 0.6;
 
-export function createShapes() {
+/** What the script leaves of the model. */
+const REST = 'Reste du modèle';
+
+export function createShapes(model: Part[] = []) {
   const parts: Part[] = [];
   const layers = new Map<string, number>();
   let vertices = 0;
@@ -43,16 +93,43 @@ export function createShapes() {
     if (!/^#[0-9a-f]{6}$/i.test(color)) throw new Error(`${name} : "color" doit s’écrire "#rrggbb".`);
     if (!values.every(Number.isFinite)) throw new Error(`${name} : une valeur est absente ou n’est pas un nombre.`);
   };
+  /** Unlike a file, a script hears about its mistakes. */
+  const madeOf = (name: string, raw?: Partial<Material>): Pick<Part, 'material'> => {
+    if (raw === undefined) return {};
+    for (const [key, value] of Object.entries(raw)) {
+      if (!MATERIAL_KEYS.includes(key as keyof Material)) throw new Error(`${name} : "material" ne connaît pas "${key}", seulement ${MATERIAL_KEYS.join(', ')}.`);
+      const [low, high] = LIMITS[key as keyof Material];
+      if (!(value >= low && value <= high)) throw new Error(`${name} : "${key}" va de ${low} à ${high}.`);
+    }
+    return { material: tidyMaterial(raw) };
+  };
+  /** The bones a shape names. They are only checked at the end, since they may come after it. */
+  const tied = (name: string, bone?: string | string[]): Pick<Part, 'bones'> => {
+    if (bone === undefined) return {};
+    const list = [bone].flat();
+    if (!list.length || !list.every((b) => typeof b === 'string' && b)) throw new Error(`${name} : "bone" est un nom d’os, ou une liste de noms.`);
+    return { bones: list };
+  };
   const push = (...added: Part[]) => {
     for (const { positions } of added) vertices += positions.length / 3;
     if (vertices > MAX_VERTICES) throw new Error(`Modèle trop lourd : plus de ${MAX_VERTICES} sommets.`);
     parts.push(...added);
   };
+  const ids = new Set<string>();
+  const unique = (name: string) => {
+    let id = name;
+    for (let n = 2; ids.has(id); n++) id = `${name} #${n}`;
+    ids.add(id);
+    return id;
+  };
+  const pair = (part: Part, copy: Part) => push({ ...part, twin: copy.id }, { ...copy, twin: part.id });
   const copyName = (name: string) => `${name} (miroir)`;
   const add = (options: Common, points: Vec3[][], build: (points: Vec3[][]) => Mesh) => {
     check(options, points.flat(2));
-    const part: Part = { name: options.name, color: options.color, ...build(points) };
-    push(part, ...(options.mirror ? [{ ...mirrored(part), name: copyName(part.name) }] : []));
+    const part: Part = { id: unique(options.name), name: options.name, color: options.color, ...madeOf(options.name, options.material), ...tied(options.name, options.bone), ...build(points) };
+    if (!options.mirror) return push(part);
+    const name = copyName(part.name);
+    pair(part, { ...mirrored(part), id: unique(name), name, ...(part.bones && { bones: part.bones.map(copyName) }) });
   };
 
   const ringSize = ({ name, segments }: Common, fallback = 32) => {
@@ -227,10 +304,269 @@ export function createShapes() {
         return [p[0], p[1], z + lift];
       }));
       const normals = new Float32Array(positions.length).map((_, i) => (i % 3 === 2 ? 1 : 0));
-      return { name: label, color: options.color, flat: true, positions, normals, indices: new Uint32Array(flat.indices) };
+      const middle = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+      const gap = (p: Part) => Math.hypot(centreOf(p)[0] - middle[0], centreOf(p)[1] - middle[1]);
+      const below = target.reduce((a, b) => (gap(b) < gap(a) ? b : a));
+      return { id: unique(label), name: label, color: options.color, ...madeOf(name, options.material), ...tied(name, options.bone), flat: true, on: below.id, positions, normals, indices: new Uint32Array(flat.indices) };
     };
-    push(place(outline, name), ...(mirror ? [place(outline.map(([x, y]) => [-x, y]), copyName(name))] : []));
+    const drawn = place(outline, name);
+    if (mirror) pair(drawn, place(outline.map(([x, y]) => [-x, y]), copyName(name)));
+    else push(drawn);
   }
 
-  return { parts, api: { loft, ellipsoid, tube, strand, cloth, layer } };
+  /** The pieces of the model, as they are and for each way of parting them along their folds. */
+  const pieces = new Map<number | undefined, Piece[]>();
+  const piecesFor = (folds?: number) => {
+    let found = pieces.get(folds);
+    if (!found) pieces.set(folds, (found = piecesOf(model, folds)));
+    return found;
+  };
+  /** The triangles that the script took, for each shape of the model. */
+  const taken = new Map<number, Set<number>>();
+  /** Those that end up in a shape, apart from the calls with `rest`: what `rest` leaves out. */
+  const used = new Map<number, Set<number>>();
+  const note = (map: typeof taken, from: number, triangles: Iterable<number>) => {
+    if (!map.has(from)) map.set(from, new Set());
+    for (const t of triangles) map.get(from)!.add(t);
+  };
+
+  /** Takes pieces of the imported model, to cut, close or thicken them. The model itself never changes. */
+  function take(options: {
+    name: string;
+    pieces: number[];
+    color?: string;
+    material?: Partial<Material>;
+    bone?: string | string[];
+    where?: (triangle: Triangle) => boolean;
+    folds?: number;
+    rest?: boolean;
+    keep?: Plane | Plane[];
+    cut?: Curve | Curve[];
+    detail?: number;
+    fill?: Vec3;
+    lift?: number;
+    thickness?: number;
+    close?: boolean | Vec3 | ((x: number, y: number, z: number) => boolean);
+  }) {
+    const { name, pieces: numbers, color, where, folds, rest, keep = [], cut = [], detail = 0.3, fill, lift = 0, thickness, close = !thickness } = options;
+    if (!model.length) throw new Error(`${name} : « take » a besoin d’un modèle importé, et ce projet n’en a pas.`);
+    if (folds !== undefined && !(folds > 0 && folds < 180)) throw new Error(`${name} : "folds" est un angle en degrés, par exemple 10.`);
+    const all = piecesFor(folds);
+    if (!Array.isArray(numbers) || !numbers.length) throw new Error(`${name} : "pieces" est une liste de numéros de morceaux.`);
+    const chosen = numbers.map((n) => {
+      const piece = all[n - 1];
+      if (!piece) throw new Error(`${name} : le morceau ${n} n’existe pas, il y en a ${all.length}.`);
+      return piece;
+    });
+    const from = chosen[0].part;
+    if (chosen.some((p) => p.part !== from)) throw new Error(`${name} : ces morceaux viennent de formes différentes du modèle. Prends-les séparément.`);
+    const planes = Array.isArray(keep) ? keep : [keep];
+    if (!planes.every(({ at, towards }) => isPoint(at, 3) && isPoint(towards, 3) && Math.hypot(...towards) > 0)) {
+      throw new Error(`${name} : "keep" contient des plans { at: [x, y, z], towards: [x, y, z] }.`);
+    }
+    const curves = [cut].flat();
+    if (!curves.every((c) => typeof c === 'function')) throw new Error(`${name} : "cut" est une fonction (x, y, z) => nombre, positif du côté à garder.`);
+    if (Array.isArray(close) && !isPoint(close, 3)) throw new Error(`${name} : "close" est vrai, faux, un point [x, y, z] ou une fonction.`);
+    if (fill && !isPoint(fill, 3)) throw new Error(`${name} : "fill" est un point [x, y, z].`);
+    if (!Number.isFinite(lift)) throw new Error(`${name} : "lift" est une distance.`);
+    if (!(detail >= 0.05)) throw new Error(`${name} : "detail" est une longueur d’au moins 0.05.`);
+    if (thickness !== undefined && !(thickness > 0)) throw new Error(`${name} : "thickness" doit être plus grand que 0.`);
+    check({ name, color: color ?? model[from].color }, planes.flatMap((p) => [...p.at, ...p.towards]));
+
+    const { positions, normals, indices, surface } = model[from];
+    const source = { positions, normals, indices, surface, color: model[from].color };
+    const triangles = [...new Set(chosen)].flatMap((p) => [...p.triangles]);
+    let kept = rest ? triangles.filter((t) => !used.get(from)?.has(t)) : triangles;
+    if (where) kept = suiting(source, kept, where);
+    let mesh = pick(source, kept);
+    if (fill) mesh = closeHoles(mesh, fill);
+    for (const plane of planes) mesh = clip(mesh, plane);
+    for (const curve of curves) mesh = clip(refine(mesh, curve, detail), curve);
+    if (lift) mesh = raise(mesh, lift);
+    // The holes to close one by one are closed before the garment gets its thickness.
+    if (typeof close === 'function') mesh = closeHoles(mesh, close);
+    if (thickness) mesh = thicken(mesh, thickness);
+    if (close === true || Array.isArray(close)) mesh = closeHoles(mesh, close === true ? undefined : close);
+    if (!mesh.indices.length) throw new Error(`${name} : il ne reste rien de ces morceaux.`);
+    note(taken, from, triangles);
+    if (!rest) note(used, from, kept);
+    // A chosen colour replaces the image.
+    parts.push({ ...mesh, id: unique(name), name, color: color ?? colorOf(mesh), surface: color ? undefined : mesh.surface, origin: model[from].origin, ...madeOf(name, options.material), ...tied(name, options.bone), from });
+  }
+
+  const bones: Bone[] = [];
+  const poses: Record<string, Pose> = {};
+  const animations: Record<string, Animation> = {};
+
+  /** The points of the automatic skeleton, and the bones it took out. */
+  let markers: Markers | undefined;
+  const gone = new Set<string>();
+
+  /**
+   * The usual skeleton of someone standing, from a few points. It takes the place of the bones of the same
+   * name. The others stay, a plait for instance, as long as something still carries them.
+   */
+  function skeleton(options: MarkerOptions) {
+    markers = readMarkers(options);
+    const made = skeletonOf(markers);
+    const old = bones.splice(0, bones.length, ...made);
+    const usual = new Set(made.map((b) => b.id));
+    for (const b of old) {
+      if (usual.has(b.id)) continue;
+      const parent = b.parent < 0 ? -1 : bones.findIndex((o) => o.id === old[b.parent].id);
+      if (parent < 0) gone.add(b.id);
+      else bones.push({ ...b, parent, twin: undefined });
+    }
+  }
+
+  /** A bone of the skeleton. The first one carries the whole body. */
+  function bone(options: {
+    name: string;
+    parent?: string;
+    at: Vec3;
+    to: Vec3;
+    mirror?: boolean;
+    blend?: number;
+    radius?: number;
+    bend?: Vec3;
+    spring?: boolean | Partial<Spring>;
+  }) {
+    const { name, parent, at, to, mirror, blend = 5, bend, spring } = options;
+    if (typeof name !== 'string' || !name) throw new Error('Chaque os a besoin d’un "name".');
+    if (!isPoint(at, 3) || !isPoint(to, 3) || ![...at, ...to].every(Number.isFinite)) throw new Error(`${name} : "at" et "to" valent [x, y, z].`);
+    if (Math.hypot(...sub(to, at)) < 0.1) throw new Error(`${name} : "at" et "to" sont confondus.`);
+    const radius = options.radius ?? Infinity;
+    if (!(blend > 0) || !(radius > 0)) throw new Error(`${name} : "blend" et "radius" doivent être plus grands que 0.`);
+    if (bend && !(isPoint(bend, 3) && Math.hypot(...bend) > 0)) throw new Error(`${name} : "bend" est une direction [x, y, z].`);
+    if (!parent && bones.length) throw new Error(`${name} : il manque "parent". Seul le premier os n’en a pas.`);
+    const above = parent ? bones.findIndex((b) => b.id === parent) : -1;
+    if (parent && above < 0) throw new Error(`${name} : l’os "${parent}" doit être créé avant.`);
+    const loose: Spring = { stiffness: 0.35, damping: 0.4, hang: 0.5, ...(typeof spring === 'object' && spring) };
+    for (const key of Object.keys(loose) as (keyof Spring)[]) {
+      if (!['stiffness', 'damping', 'hang'].includes(key)) throw new Error(`${name} : "spring" ne connaît pas "${key}", seulement stiffness, damping et hang.`);
+      if (!(loose[key] >= 0 && loose[key] <= 1)) throw new Error(`${name} : "${key}" va de 0 à 1.`);
+    }
+    const down = to[1] - at[1] < -0.5 * Math.hypot(...sub(to, at));
+    const push = (id: string, side: number, parentIndex: number) => {
+      if (bones.some((b) => b.id === id)) throw new Error(`${name} : un os porte déjà le nom "${id}".`);
+      if (bones.length >= MAX_BONES) throw new Error(`Trop d’os : ${MAX_BONES} au maximum.`);
+      const flip = (v: Vec3): Vec3 => [v[0] * side, v[1], v[2]];
+      // A knee folds forwards, an elbow backwards.
+      bones.push({ id, parent: parentIndex, at: flip(at), to: flip(to), blend, radius: options.radius ?? bones[parentIndex]?.radius ?? Infinity, bend: flip(bend ?? [0, 0, down ? 1 : -1]), ...(spring && { spring: loose }) });
+      return bones.length - 1;
+    };
+    const first = push(name, 1, above);
+    if (!mirror) return;
+    if (!parent) throw new Error(`${name} : le premier os n’a pas de copie en miroir.`);
+    const other = bones.findIndex((b) => b.id === copyName(parent));
+    push(copyName(name), -1, other < 0 ? above : other);
+    [bones[first].twin, bones[first + 1].twin] = [first + 1, first];
+  }
+
+  /** A pose the user can choose in the app. */
+  function pose(options: { name: string; bones: Pose }) {
+    const { name, bones: turns } = options;
+    if (typeof name !== 'string' || !name) throw new Error('Chaque pose a besoin d’un "name".');
+    if (typeof turns !== 'object' || turns === null) throw new Error(`${name} : "bones" vaut { "nom de l’os": { turn, move, reach } }.`);
+    checkPose(name, turns);
+    poses[name] = tidyPose(spelled(bones, turns));
+  }
+  /** A movement the user can play. `at` gives the pose for a moment that goes from 0 to 1. */
+  function animation(options: { name: string; duration: number; at: (t: number) => Pose; loop?: boolean; travel?: number }) {
+    const { name, duration, at, loop = true, travel = 0 } = options;
+    if (typeof name !== 'string' || !name) throw new Error('Chaque animation a besoin d’un "name".');
+    if (!(duration >= 0.1 && duration <= MAX_SECONDS)) throw new Error(`${name} : "duration" va de 0.1 à ${MAX_SECONDS} secondes.`);
+    if (typeof at !== 'function') throw new Error(`${name} : "at" est une fonction (t) => ({ "nom de l’os": { turn, move, reach } }), où t va de 0 à 1.`);
+    if (!Number.isFinite(travel)) throw new Error(`${name} : "travel" est une distance.`);
+    const count = Math.max(2, Math.round(duration * FPS));
+    animations[name] = {
+      duration, loop, travel,
+      poses: Array.from({ length: loop ? count : count + 1 }, (_, i) => {
+        const turns = at(i / count);
+        if (typeof turns !== 'object' || turns === null) throw new Error(`${name} : "at" doit renvoyer une pose.`);
+        checkPose(name, turns);
+        return tidyPose(spelled(bones, turns));
+      }),
+    };
+  }
+  const checkPose = (name: string, turns: Pose) => {
+    for (const [id, turn] of Object.entries(turns)) {
+      const index = bones.findIndex((b) => b.id === id);
+      if (index < 0) throw new Error(`${name} : aucun os "${id}".`);
+      for (const [key, value] of Object.entries(turn) as [keyof Turn, unknown][]) {
+        if (key === 'steady') {
+          if (typeof value !== 'boolean') throw new Error(`${name}, ${id} : "steady" vaut true ou false.`);
+          continue;
+        }
+        if (key === 'curl') {
+          if (!Number.isFinite(value)) throw new Error(`${name}, ${id} : "curl" va de 0, ouvert, à 1, fermé.`);
+          // A hand of the automatic skeleton may have no fingers any more: it then stays as it is.
+          const whole = markers && [namesOf('left').hand, namesOf('right').hand].includes(id);
+          if (!whole && !curling(bones, index).length) throw new Error(`${name}, ${id} : "curl" ferme une main ou un doigt qui a ses os, donc "hand" dans skeleton.`);
+          continue;
+        }
+        if (!['turn', 'move', 'reach', 'pole'].includes(key)) throw new Error(`${name}, ${id} : "${key}" n’existe pas, seulement turn, move, reach, pole, steady et curl.`);
+        if (!isPoint(value, 3) || !(value as Vec3).every(Number.isFinite)) throw new Error(`${name}, ${id} : "${key}" vaut [x, y, z].`);
+      }
+      if (turn.reach && !limbOf(bones, index)) throw new Error(`${name}, ${id} : "reach" demande deux os à plier avant lui, sans compter le premier os.`);
+    }
+  };
+
+  /** Finds the same bone on the other side when the names are not those of a mirror. */
+  const pairBones = () => {
+    bones.forEach((b, i) => {
+      if (b.twin !== undefined || Math.abs(b.at[0]) + Math.abs(b.to[0]) < 1) return;
+      const match = bones.findIndex((o, k) => k !== i && o.twin === undefined
+        && Math.hypot(o.at[0] + b.at[0], o.at[1] - b.at[1], o.at[2] - b.at[2]) < 1.5 && Math.hypot(o.to[0] + b.to[0], o.to[1] - b.to[1], o.to[2] - b.to[2]) < 1.5);
+      if (match >= 0) [b.twin, bones[match].twin] = [match, i];
+    });
+  };
+  const rig = (): Rig => {
+    pairBones();
+    // Poses written for bones that are gone keep the rest.
+    const kept = (pose: Pose): Pose => (gone.size ? Object.fromEntries(Object.entries(pose).filter(([id]) => !gone.has(id))) : pose);
+    return {
+      bones, ...(markers && { markers }),
+      poses: markers && !Object.keys(poses).length ? posesOf(markers, bones) : Object.fromEntries(Object.entries(poses).map(([name, p]) => [name, kept(p)])),
+      animations: Object.fromEntries(Object.entries(animations).map(([name, a]) => [name, { ...a, poses: a.poses.map(kept) }])),
+    };
+  };
+
+  const finish = (): Part[] => {
+    pairBones();
+    const known = new Set(bones.map((b) => b.id));
+    const byId = new Map(parts.map((p) => [p.id, p]));
+    /** For the copy in a mirror: the bone of the other side, or the same one when it is in the middle. */
+    const across = (id: string) => {
+      const plain = id.slice(0, -copyName('').length);
+      const twin = bones.find((b) => b.id === plain)?.twin;
+      return twin === undefined ? plain : bones[twin].id;
+    };
+    const tiedParts = gathered().map((part) => {
+      // A drawing follows the shape it is laid on.
+      const all = part.bones ?? (part.on ? byId.get(part.on)?.bones : undefined);
+      const named = all?.filter((id) => !gone.has(id));
+      if (!named?.length) return part.bones ? { ...part, bones: undefined } : part;
+      const real = named.map((id) => (known.has(id) || !id.endsWith(copyName('')) ? id : across(id)));
+      const wrong = real.find((id) => !known.has(id));
+      if (wrong) throw new Error(`${part.name} : aucun os "${wrong}".`);
+      return { ...part, bones: real };
+    });
+    return markers ? tieHands(tieHead(tiedParts, markers), markers, bones) : tiedParts;
+  };
+
+  /** Every shape, with what the script left of the model once it started taking it apart. */
+  const gathered = (): Part[] => {
+    if (!taken.size) return parts;
+    const rest = model.flatMap((part, from) => {
+      const gone = taken.get(from);
+      const left = Array.from({ length: part.indices.length / 3 }, (_, t) => t).filter((t) => !gone?.has(t));
+      if (!left.length) return [];
+      const mesh = pick(part, left);
+      return [{ ...mesh, id: unique(REST), name: REST, color: colorOf(mesh), from }];
+    });
+    return [...parts, ...rest];
+  };
+
+  return { parts, finish, rig, api: { loft, ellipsoid, tube, strand, cloth, layer, take, bone, skeleton, pose, animation } };
 }

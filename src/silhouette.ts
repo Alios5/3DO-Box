@@ -18,7 +18,6 @@ export interface Silhouette {
   cropped: boolean;
 }
 
-const TOLERANCE = 32;
 
 function borderPixels(w: number, h: number): number[] {
   const out: number[] = [];
@@ -50,6 +49,106 @@ function flood(seeds: number[], open: (i: number) => boolean, out: Uint8Array, w
   return stack;
 }
 
+/** How the background is crossed: `far` from its colour, `across` and `down` per step, with a brush of radius `brush`. */
+export interface Pass {
+  far: number;
+  across: number;
+  down: number;
+  brush: number;
+}
+// Sizes are for an image of 1024 px. The wide brush crosses the shadow on the ground, which gets
+// darker towards the feet. The thin one then reaches the narrow places, but stops at the faintest
+// edge: white clothes on a white background differ by a few levels only.
+const WIDE: Pass = { far: 130, across: 14, down: 22, brush: 10 };
+const THIN: Pass = { far: 90, across: 6, down: 6, brush: 3 };
+/** How much the background may vary next to an edge. */
+const NOISE = 10;
+
+/** 1 for each pixel that has one marked in `from` within `radius`, in a square. */
+function grow(from: Uint8Array, radius: number, w: number, h: number): Uint8Array {
+  const spread = (source: Uint8Array, lines: number, length: number, line: number, step: number) => {
+    const out = new Uint8Array(source.length);
+    for (let l = 0; l < lines; l++) {
+      for (let n = 0, left = 0; n < length + radius; n++) {
+        if (n < length && source[l * line + n * step]) left = 2 * radius + 1;
+        if (left > 0 && n >= radius) out[l * line + (n - radius) * step] = 1;
+        left--;
+      }
+    }
+    return out;
+  };
+  return spread(spread(from, h, w, w, 1), w, h, 1, w);
+}
+
+/** 1 where a plain background is, even with a soft shadow on it. */
+export function findBackground(rgba: Uint8ClampedArray, w: number, h: number, border: number[], wide = WIDE, thin = THIN): Uint8Array {
+  const plain = [0, 1, 2].map((c) => median(border.map((i) => rgba[i * 4 + c])));
+  const unit = Math.max(w, h) / 1024;
+  const reach = Math.max(1, Math.round(2 * unit));
+  const at = (x: number, y: number) => Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x));
+
+  // The average of 9 pixels hides the noise.
+  const smooth = new Float32Array(w * h * 3);
+  for (let y = 0, i = 0; y < h; y++) {
+    for (let x = 0; x < w; x++, i++) {
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const j = at(x + dx, y + dy) * 4;
+        smooth[i * 3] += rgba[j] / 9;
+        smooth[i * 3 + 1] += rgba[j + 1] / 9;
+        smooth[i * 3 + 2] += rgba[j + 2] / 9;
+      }
+    }
+  }
+  /** Squared distances between colours: square roots would take most of the time. */
+  const square = (r: number, g: number, b: number) => r * r + g * g + b * b;
+  const gap = (i: number, j: number) => square(smooth[i * 3] - smooth[j * 3], smooth[i * 3 + 1] - smooth[j * 3 + 1], smooth[i * 3 + 2] - smooth[j * 3 + 2]);
+  const distance = (i: number, r: number, g: number, b: number) => square(rgba[i * 4] - r, rgba[i * 4 + 1] - g, rgba[i * 4 + 2] - b);
+
+  const cross = ({ far, across, down, brush }: Pass, seeds: number[]) => {
+    const wall = new Uint8Array(w * h);
+    for (let y = 0, i = 0; y < h; y++) {
+      for (let x = 0; x < w; x++, i++) {
+        if (
+          distance(i, plain[0], plain[1], plain[2]) > far * far
+          || gap(at(x - reach, y), at(x + reach, y)) > across * across
+          || gap(at(x, y - reach), at(x, y + reach)) > down * down
+        ) wall[i] = 1;
+      }
+    }
+    const blocked = grow(wall, Math.max(1, Math.round(brush * unit)), w, h);
+    return { wall, reached: flood(seeds, (i) => !blocked[i], new Uint8Array(w * h), w) };
+  };
+  const shadows = cross(wide, border).reached;
+  const { wall, reached: narrow } = cross(thin, border.concat(shadows));
+  const reached = shadows.concat(narrow);
+
+  // The brush stays away from the edges: the background goes on up to them, with the colour it had nearby.
+  const background = new Uint8Array(w * h);
+  for (const i of reached) background[i] = 1;
+  const steps = 2 * (Math.max(1, Math.round(thin.brush * unit)) + reach + 1);
+  const origins = new Int32Array(w * h);
+  let front = reached.filter((i) => {
+    origins[i] = i;
+    return !background[i - 1] || !background[i + 1] || !background[i - w] || !background[i + w];
+  });
+  for (let n = 0; n < steps && front.length; n++) {
+    const next: number[] = [];
+    for (const i of front) {
+      const x = i % w;
+      const y = (i - x) / w;
+      const o = origins[i] * 3;
+      for (const j of [at(x - 1, y), at(x + 1, y), at(x, y - 1), at(x, y + 1)]) {
+        if (background[j] || (wall[j] && distance(j, smooth[o], smooth[o + 1], smooth[o + 2]) > NOISE * NOISE)) continue;
+        background[j] = 1;
+        origins[j] = origins[i];
+        next.push(j);
+      }
+    }
+    front = next;
+  }
+  return background;
+}
+
 /** 1 where the character is. Uses transparency when there is some, otherwise a plain background. */
 export function extractMask(rgba: Uint8ClampedArray, w: number, h: number): Uint8Array {
   const border = borderPixels(w, h);
@@ -57,12 +156,8 @@ export function extractMask(rgba: Uint8ClampedArray, w: number, h: number): Uint
   if (border.filter((i) => rgba[i * 4 + 3] < 128).length > border.length / 2) {
     for (let i = 0; i < mask.length; i++) mask[i] = rgba[i * 4 + 3] >= 128 ? 1 : 0;
   } else {
-    const bg = [0, 1, 2].map((c) => median(border.map((i) => rgba[i * 4 + c])));
-    const isBackground = (i: number) =>
-      Math.hypot(rgba[i * 4] - bg[0], rgba[i * 4 + 1] - bg[1], rgba[i * 4 + 2] - bg[2]) < TOLERANCE;
     // shortcut: background fully enclosed by the character (hand on hip) counts as character; use a transparent PNG
-    const background = new Uint8Array(w * h);
-    flood(border, isBackground, background, w);
+    const background = findBackground(rgba, w, h, border);
     for (let i = 0; i < mask.length; i++) mask[i] = background[i] ? 0 : 1;
   }
 
