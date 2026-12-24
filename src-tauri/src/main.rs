@@ -1,9 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod claude;
 mod eleven;
+mod kid;
 mod mcp;
 mod project;
 mod voice;
+mod web;
 
 use tauri::Manager;
 
@@ -33,11 +36,16 @@ fn main() {
             project::export_sound,
             voice::list_voices,
             voice::say,
+            claude::open_claude,
             eleven::eleven_account,
             eleven::eleven_voices,
             eleven::eleven_say,
             eleven::eleven_design,
             eleven::eleven_keep,
+            kid::kid_account,
+            kid::kid_voices,
+            kid::kid_example,
+            kid::kid_say,
         ])
         .run(tauri::generate_context!())
         .expect("3DO-Box n'a pas pu démarrer");

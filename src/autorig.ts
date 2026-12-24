@@ -249,10 +249,10 @@ export function markersFrom(bones: Bone[]): Markers | null {
  * Keeps in one piece whatever belongs to the head: the face, the eyes and the hair would otherwise bend with
  * the neck. A shape that also covers the shoulders still follows each bone.
  */
-export function tieHead<T extends Pick<Mesh, 'positions'> & { bones?: string[] }>(parts: T[], { chin, groin, left }: Markers): T[] {
+export function tieHead<T extends Pick<Mesh, 'positions'> & { bones?: string[]; held?: unknown }>(parts: T[], { chin, groin, left }: Markers): T[] {
   const lowest = groin[1] + (left.shoulder[1] - groin[1]) * 0.5;
   return parts.map((part) => {
-    if (part.bones) return part;
+    if (part.bones || part.held) return part;
     let [above, low, wide] = [0, Infinity, 0];
     const { positions: p } = part;
     for (let i = 0; i < p.length; i += 3) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Vec3 } from '../src/mesh.ts';
-import { bind, createSprings, deform, frameOf, lowest, matrices, mirroredPose, playback, poseAt, sharing, solved, tidyPose, type Pose } from '../src/rig.ts';
+import { bind, createSprings, deform, frameOf, lowest, matrices, mirroredPose, mixed, playback, poseAt, sharing, solved, tidyPose, type Pose } from '../src/rig.ts';
 import { EMPTY, parse, serialize } from '../src/saved.ts';
 import { createShapes } from '../src/shapes.ts';
 
@@ -93,6 +93,21 @@ test('hair tied to the head may hang lower than the neck', () => {
   assert.deepEqual([binding.joints[0], binding.joints[4], binding.weights[4]], [1, 2, 1]);
 });
 
+test('a lock of hair that points at a hand does not drag it along', () => {
+  const { api, rig } = createShapes();
+  api.bone({ name: 'bassin', at: [0, 40, 0], to: [0, 50, 0] });
+  api.bone({ name: 'tête', parent: 'bassin', at: [0, 60, 0], to: [0, 90, 0] });
+  api.bone({ name: 'bras', parent: 'bassin', at: [8, 55, 0], to: [30, 55, 0], radius: 5 });
+  // Its line goes down right through the hand.
+  api.bone({ name: 'mèche', parent: 'tête', at: [15.5, 84, 0], to: [18, 79, 0], radius: 0.1 });
+  const { bones } = rig();
+  const share = new Float64Array(bones.length);
+  sharing(bones)([30, 55, 3], share);
+  assert.ok(share[at(bones, 'bras')] > 0.99, `${share}`);
+  sharing(bones)([18.5, 78, 0], share);
+  assert.ok(share[at(bones, 'mèche')] > 0.9, `${share}`);
+});
+
 test('turning a bone carries what comes after it', () => {
   const { bones } = body();
   const { points } = frameOf(bones, { bras: { turn: [0, 0, -90] } });
@@ -141,6 +156,73 @@ test('a pose can be seen in a mirror', () => {
     near(a[i], [-x, y, z], 1e-6);
   });
   assert.deepEqual(mirroredPose(bones, other), pose);
+});
+
+test('goes from a hand that holds something to a hand that hangs, without a jump', () => {
+  const { api, rig, bones } = body();
+  const free = { torse: { turn: [4, 0, 0] as Vec3 }, bras: { turn: [0, -10, -65] as Vec3 }, 'avant-bras': { turn: [0, -20, 0] as Vec3 }, pied: { reach: [6, 5, 0] as Vec3, steady: true }, sourire: 1 };
+  const held = { bassin: { move: [0, -6, 0] as Vec3 }, torse: { turn: [20, 0, 0] as Vec3 }, main: { reach: [8, 40, 16] as Vec3, pole: [1, -1, 0] as Vec3, turn: [-90, 0, 90] as Vec3, steady: true }, pied: { reach: [8, 5, 2] as Vec3, steady: true } };
+  assert.throws(() => api.mix(free, held, 0.5), /sourire/);
+  const { sourire: _, ...loose } = free;
+  const show = (written: Parameters<typeof api.mix>[0]) => {
+    api.pose({ name: 'essai', bones: written });
+    return frameOf(bones, rig().poses.essai);
+  };
+  const hand = at(bones, 'main');
+  const foot = at(bones, 'pied');
+  for (const [k, whole] of [[0, loose], [1, held]] as const) {
+    const [a, b] = [show(api.mix(loose, held, k)), show(whole)];
+    a.points.forEach((p, i) => near(p, b.points[i], 0.01));
+    a.turns.forEach((q, i) => assert.ok(Math.abs(q.reduce((sum, v, n) => sum + v * b.turns[i][n], 0)) > 0.99999, bones[i].id));
+  }
+  let before = show(loose).points[hand];
+  const whole = distance(before, show(held).points[hand]);
+  for (let i = 1; i <= 40; i++) {
+    const frame = show(api.mix(loose, held, i / 40));
+    assert.ok(distance(frame.points[hand], before) < whole / 12, `${i}`);
+    // A foot that both poses put somewhere goes straight from one place to the other.
+    near(frame.points[foot], [6 + (2 * i) / 40, 5, (2 * i) / 40], 0.01);
+    before = frame.points[hand];
+  }
+});
+
+test('a face goes from one pose to another, even when nothing of it shows', () => {
+  const { bones } = body();
+  const face = mixed(bones, { sourire: 0, 'yeux fermés': 1 }, { 'yeux fermés': 0.5, 'bouche A': 0.4 }, 0.5);
+  assert.deepEqual(face, { sourire: 0, 'yeux fermés': 0.75, 'bouche A': 0.2 });
+});
+
+test('a cord on a chest swings out, never in', () => {
+  const swing = (away?: Vec3) => {
+    const { api, rig } = createShapes();
+    api.bone({ name: 'torse', at: [0, 40, 0], to: [0, 60, 0] });
+    api.bone({ name: 'cordon', parent: 'torse', at: [3, 55, 8], to: [3, 47, 10], mirror: true, spring: { stiffness: 0.2, damping: 0.1, hang: 0.5, away } });
+    const { bones } = rig();
+    const springs = createSprings(bones);
+    let [least, most] = [Infinity, -Infinity];
+    for (let i = 0; i < 180; i++) {
+      const pose: Pose = { torse: { turn: [14 * Math.sin(i / 9), 0, 0] } };
+      const frame = springs.step(pose, 1 / 60);
+      for (const n of [1, 2]) {
+        // How far its end is from the chest, seen from the chest itself.
+        const end = [0, 1, 2].map((k) => bones[n].to[k] - bones[n].at[k]) as Vec3;
+        const [now, out] = [end, [0, 0, 1] as Vec3].map((v, k) => {
+          const turns = k ? frame.turns[0] : frame.turns[n];
+          const [x, y, z, w] = turns;
+          const t = [2 * (y * v[2] - z * v[1]), 2 * (z * v[0] - x * v[2]), 2 * (x * v[1] - y * v[0])];
+          return [v[0] + w * t[0] + y * t[2] - z * t[1], v[1] + w * t[1] + z * t[0] - x * t[2], v[2] + w * t[2] + x * t[1] - y * t[0]];
+        });
+        const depth = now[0] * out[0] + now[1] * out[1] + now[2] * out[2];
+        [least, most] = [Math.min(least, depth), Math.max(most, depth)];
+      }
+    }
+    return [least, most];
+  };
+  const [free] = swing();
+  const [least, most] = swing([0, 0, 1]);
+  assert.ok(free < 1.5, `${free}`);
+  assert.ok(least > 2 - 1e-6, `${least}`);
+  assert.ok(most > 3, `${most}`);
 });
 
 test('hair and cloth lag behind, never fly away, and come back', () => {
@@ -239,4 +321,25 @@ test('a movement that happens once is shown again after a rest at its end', () =
   const at = (seconds: number) => { const { time, round } = playback(jump, seconds); return [Math.round(time * 1000) / 1000, round]; };
   assert.deepEqual([0, 0.7, 1.4, 2, 2.3, 4.5].map(at), [[0, 0], [0.7, 0], [1.4, 0], [1.4, 0], [0.1, 1], [0.1, 2]]);
   assert.deepEqual(playback({ duration: 0.6, loop: true }, 5), { time: 5, round: 0 });
+});
+
+test('part of a shape can stay on one bone', () => {
+  const { positions, normals, indices } = (() => { const { api, finish } = createShapes(); api.loft({ name: 'x', color: '#ffffff', slices: [{ y: 50, rx: 20, rz: 4 }, { y: 55, rx: 20, rz: 4 }, { y: 60, rx: 20, rz: 4 }] }); return finish()[0]; })();
+  const model = [{ id: 'Modèle importé', name: 'Modèle importé', color: '#ffffff', positions, normals, indices }];
+  const { api, finish, rig } = createShapes(model);
+  api.bone({ name: 'torse', at: [0, 42, 0], to: [0, 60, 0] });
+  api.bone({ name: 'bras', parent: 'torse', at: [9, 55, 0], to: [22, 55, 0], radius: 8, mirror: true });
+  api.take({ name: 'pull', pieces: [1], hold: { bone: 'torse', where: (x) => (x > 0 ? 1 : 0) } });
+  const [part] = finish();
+  const { bones } = rig();
+  const [p, n] = [new Float32Array(positions.length), new Float32Array(positions.length)];
+  deform(part, bind(part, bones), matrices(bones, frameOf(bones, { 'bras': { turn: [0, 0, -60] }, 'bras (miroir)': { turn: [0, 0, 60] } })), p, n);
+  let moved = 0;
+  for (let i = 0; i < p.length; i += 3) {
+    const by = Math.hypot(...[0, 1, 2].map((k) => p[i + k] - part.positions[i + k]));
+    if (part.positions[i] > 0.01) assert.ok(by < 1e-3);
+    else moved = Math.max(moved, by);
+  }
+  assert.ok(moved > 3, `${moved}`);
+  assert.throws(() => api.take({ name: 'x', pieces: [1], hold: { bone: 'torse' } as never }), /hold/);
 });

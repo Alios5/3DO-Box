@@ -114,3 +114,31 @@ test('groups are saved, in a format that older versions refuse', () => {
   assert.deepEqual(parse(text).layers, layers);
   assert.deepEqual(parse(text.replace('"parent":"b"', '"parent":4')).layers, {});
 });
+
+test('a script puts shapes under others, and the user has the last word', () => {
+  const { api, finish } = createShapes();
+  api.ellipsoid({ name: 'mèche', color, center: [6, 95, 0], radius: [1, 4, 2], mirror: true, parent: 'cheveux' });
+  api.ellipsoid({ name: 'cheveux', color, center: [0, 95, 0], radius: [8, 3, 6], parent: 'tête' });
+  api.ellipsoid({ name: 'tête', color, center: [0, 80, 0], radius: [10, 12, 8] });
+  const parts = finish();
+  assert.deepEqual([...parentsOf(parts, {})], [['mèche', 'cheveux'], ['mèche (miroir)', 'cheveux'], ['cheveux', 'tête']]);
+  assert.equal(moveTogether(parts, {}, ['tête'], [0, 80, 0], { move: [0, 2, 0] }, false)['mèche'].move?.[1], 2);
+  // Taken out, it stays out, even once saved. Back at the place the script gives it, nothing is left to say.
+  const out = nest(parts, {}, ['mèche'], null, false);
+  assert.deepEqual(out, { mèche: { parent: '' } });
+  assert.equal(parentsOf(parts, parse(serialize({ ...EMPTY, layers: out })).layers).has('mèche'), false);
+  assert.deepEqual(nest(parts, out, ['mèche'], 'cheveux', false), {});
+  assert.equal(parentsOf(parts, nest(parts, {}, ['mèche'], 'tête', false)).get('mèche'), 'tête');
+  // What the user chose is gone: the script decides again.
+  assert.equal(parentsOf(parts, { mèche: { parent: 'parti' } }).get('mèche'), 'cheveux');
+});
+
+test('a script hears about a shape that cannot be put there', () => {
+  const lone = createShapes();
+  lone.api.ellipsoid({ name: 'poche', color, center: [0, 40, 8], radius: [4, 3, 1], parent: 'pull' });
+  assert.throws(() => lone.finish(), /poche : aucune forme "pull"/);
+  const loop = createShapes();
+  loop.api.ellipsoid({ name: 'a', color, center: [0, 40, 8], radius: [4, 3, 1], parent: 'b' });
+  loop.api.ellipsoid({ name: 'b', color, center: [0, 50, 8], radius: [4, 3, 1], parent: 'a' });
+  assert.throws(() => loop.finish(), /rangée dans elle-même/);
+});

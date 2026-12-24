@@ -30,7 +30,7 @@ fn millis(time: SystemTime) -> u64 {
     time.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
 
-fn home(app: &AppHandle) -> Answer<PathBuf> {
+pub fn home(app: &AppHandle) -> Answer<PathBuf> {
     let folder = app.path().document_dir().map_err(text)?.join("3DO-Box");
     fs::create_dir_all(&folder).map_err(text)?;
     Ok(folder)

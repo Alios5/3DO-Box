@@ -1,4 +1,4 @@
-// The voices of the character: sound files, or sentences said by Windows or ElevenLabs. Its mouth follows them.
+// The voices of the character: sound files, or sentences said by Windows, ElevenLabs or KidVoice. Its mouth follows them.
 import { Alert, Button, Input, Select, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import { useCommands, type Speaker } from './commands.tsx';
@@ -66,14 +66,19 @@ function NewVoice({ onKept, onCancel }: { onKept: (id: string) => void; onCancel
   );
 }
 
-/** A sentence to be said by one of the voices of Windows or ElevenLabs. */
+const keyOf = ({ from, id }: Speaker) => `${from} ${id}`;
+
+/** A sentence to be said by one of the voices of Windows, ElevenLabs or KidVoice. */
 function Sentence({ onDone }: { onDone: () => void }) {
   const c = useCommands();
   const [windows, setWindows] = useState<Speaker[] | null>(null);
   const [eleven, setEleven] = useState<Speaker[]>([]);
   /** Undefined until it is known, null without ElevenLabs. */
   const [credits, setCredits] = useState<{ left: number | null } | null>();
+  const [kid, setKid] = useState<Speaker[]>([]);
+  const [kidCredits, setKidCredits] = useState<{ left: number | null } | null>();
   const [chosen, setChosen] = useState<string>();
+  const [hearing, setHearing] = useState(false);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -83,36 +88,51 @@ function Sentence({ onDone }: { onDone: () => void }) {
       if (account) setEleven(await c.elevenSpeakers());
       setCredits(account);
     });
+    void c.kidCredits().then(async (account) => {
+      if (account) setKid(await c.kidSpeakers());
+      setKidCredits(account);
+    });
+    return stopTrial;
   }, [c]);
-  const all = [...(windows ?? []), ...eleven];
+  const all = [...(windows ?? []), ...eleven, ...kid];
+  const known = !!windows && credits !== undefined && kidCredits !== undefined;
   // Windows costs nothing: nobody spends credits without choosing to.
-  const speaker = all.find((s) => s.id === chosen) ?? windows?.[0];
+  const speaker = all.find((s) => keyOf(s) === chosen) ?? windows?.[0];
   if (creating) return <NewVoice onCancel={() => setCreating(false)} onKept={async (id) => {
     setEleven(await c.elevenSpeakers());
-    setChosen(id);
+    setChosen(keyOf({ id, name: '', from: 'ElevenLabs' }));
     setCreating(false);
   }} />;
-  if (windows && credits !== undefined && !all.length) return <Alert type="warning" showIcon title="Aucune voix trouvée. Ajoutes-en une dans Windows : Paramètres, Heure et langue, Voix." />;
+  if (known && !all.length) return <Alert type="warning" showIcon title="Aucune voix trouvée. Ajoutes-en une dans Windows : Paramètres, Heure et langue, Voix." />;
+  const hear = async () => {
+    setHearing(true);
+    await c.hearExample(speaker!.example!);
+    setHearing(false);
+  };
+  const left = speaker?.from === 'KidVoice' ? kidCredits?.left : credits?.left;
   const say = async () => {
     setBusy(true);
+    stopTrial();
     const done = await c.say(text, speaker!);
     setBusy(false);
     if (done) onDone();
   };
-  const group = (label: string, list: Speaker[]) => ({ label, options: list.map((s) => ({ value: s.id, label: s.name })) });
+  const group = (label: string, list: Speaker[]) => ({ label, options: list.map((s) => ({ value: keyOf(s), label: s.name })) });
   return (
     <>
       <Input.TextArea autoFocus autoSize={{ minRows: 2, maxRows: 6 }} maxLength={2000} value={text} placeholder="Bonjour, je m’appelle…" aria-label="Phrase à dire" onChange={(e) => setText(e.target.value)} />
       <Select
-        size="small" aria-label="Voix" showSearch={{ optionFilterProp: 'label' }} loading={!windows || credits === undefined} value={speaker?.id} onChange={setChosen}
-        options={[group('Windows', windows ?? []), ...(eleven.length ? [group('ElevenLabs', eleven)] : [])]}
+        size="small" aria-label="Voix" showSearch={{ optionFilterProp: 'label' }} loading={!known} value={speaker && keyOf(speaker)} onChange={setChosen}
+        options={[group('Windows', windows ?? []), ...(eleven.length ? [group('ElevenLabs', eleven)] : []), ...(kid.length ? [group('KidVoice (enfants)', kid)] : [])]}
       />
+      {speaker?.about && <Typography.Text type="secondary" className="small">{speaker.about}</Typography.Text>}
       <div className="actions">
         <Button size="small" type="primary" loading={busy} disabled={!text.trim() || !speaker} onClick={say}>Dire</Button>
+        {speaker?.example && <Button size="small" loading={hearing} disabled={busy} title="Un exemple de cette voix, sans crédits" onClick={hear}>Écouter</Button>}
         {credits && <Button size="small" disabled={busy} onClick={() => setCreating(true)}>Créer une voix…</Button>}
         <Button size="small" onClick={onDone}>Annuler</Button>
       </div>
-      {speaker?.from === 'ElevenLabs' && <Typography.Text type="secondary" className="small">Utilise des crédits ElevenLabs.{typeof credits?.left === 'number' && ` Il en reste ${credits.left.toLocaleString('fr')}.`}</Typography.Text>}
+      {speaker && speaker.from !== 'Windows' && <Typography.Text type="secondary" className="small">« Dire » utilise des crédits {speaker.from}.{typeof left === 'number' && ` Il en reste ${left.toLocaleString('fr')}.`}</Typography.Text>}
     </>
   );
 }

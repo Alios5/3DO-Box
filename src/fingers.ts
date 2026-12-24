@@ -1,7 +1,7 @@
 // The fingers: finding them on a hand, naming them, and how they close. Nothing here needs a graphics card.
 import { refine } from './cut.ts';
 import { cross, sub, type Mesh, type Vec3 } from './mesh.ts';
-import type { Digit, Finger, Hand, Side } from './rig.ts';
+import type { Digit, Finger, Hand, Held, Side } from './rig.ts';
 
 type Surface = Pick<Mesh, 'positions' | 'indices'>;
 
@@ -323,11 +323,11 @@ export interface Grip {
  * changing how it looks at rest. A finger that is a shape of its own follows its bones and no others, even where it
  * touches the next one, and the palm it comes out of stays still.
  */
-export function tieFingers<T extends Mesh & { color: string; bones?: string[] }>(parts: T[], grips: Grip[], all: string[]): T[] {
+export function tieFingers<T extends Mesh & { color: string; bones?: string[]; held?: Held }>(parts: T[], grips: Grip[], all: string[]): T[] {
   const apart = new Set<string>();
   const palms = new Set<number>();
   const out = parts.map((part, n) => {
-    if (part.bones) return part;
+    if (part.bones || part.held) return part;
     for (const { side, bone, names } of grips) {
       const { elbow, wrist, hand = {} } = side;
       const digits = digitsOf(hand);

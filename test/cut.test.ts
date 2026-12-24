@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clip, closeHoles, colorAt, countOpenEdges, pick, piecesOf, refine, suiting, thicken } from '../src/cut.ts';
+import { brightest, clip, closeHoles, colorAt, countOpenEdges, pick, piecesOf, refine, soften, suiting, thicken, type Ball } from '../src/cut.ts';
 import { boundsOf, type Vec3 } from '../src/mesh.ts';
 import { createShapes, type Part } from '../src/shapes.ts';
 
@@ -156,7 +156,8 @@ test('takes a drawing off the skin', () => {
     data.set(mark ? [0, 0, 0] : [100 + x * 2, 80, 60], (y * size + x) * 4);
   }
   const uvs = new Float32Array(model.positions.length / 3 * 2).map((_, i) => (i % 2 ? (model.positions[(i >> 1) * 3 + 1] - 40) / 20 : (model.positions[(i >> 1) * 3] + 10) / 20) * 0.98 + 0.01);
-  const { api, finish } = createShapes([{ ...model, surface: { ...model.surface!, uvs, pixels: { width: size, height: size, data } } }]);
+  const painting = { ...model.surface!, uvs, pixels: { width: size, height: size, data } };
+  const { api, finish } = createShapes([{ ...model, surface: painting }]);
   const marks = (x: number, y: number) => 2.6 - Math.hypot(x, y - 50);
   api.take({ name: 'peau', pieces: [1], detail: 0.8, heal: marks, keys: { rire: (x, y, z) => [x, y + 1, z] } });
   const [skin] = finish();
@@ -195,7 +196,86 @@ test('takes a drawing off the skin', () => {
   again.api.take({ name: 'peau', pieces: [1], color, detail: 0.8, heal: marks });
   const filled = again.finish()[0].positions;
   for (let i = 0; i < filled.length; i += 3) near(Math.hypot(filled[i], filled[i + 1] - 50, filled[i + 2]), 10, 0.08);
-  assert.throws(() => api.take({ name: 'a', pieces: [1], heal: () => 1 }), /un peu de peau/);
+  // With repaint, the colours go and the hollow stays.
+  const kept = createShapes([{ ...hollow, surface: painting }]);
+  kept.api.take({ name: 'peau', pieces: [1], detail: 0.8, repaint: marks });
+  const [painted] = kept.finish();
+  let deepest = 10;
+  for (let i = 0; i < painted.positions.length / 3; i++) {
+    const [x, y, z] = painted.positions.subarray(i * 3, i * 3 + 3);
+    if (x > 15 || marks(x, y) <= 0 || z < 0) continue;
+    deepest = Math.min(deepest, Math.hypot(x, y - 50, z));
+    near(colorAt(painted, i)[0], (100 + (x + 10) * 6.3) / 255, 0.04);
+  }
+  assert.ok(deepest < 8.7, `${deepest}`);
+  // The image stays on the rest, with its own places on it.
+  assert.ok(painted.surface!.pixels && !painted.surface!.bare);
+  for (const option of ['heal', 'repaint']) assert.throws(() => api.take({ name: 'a', pieces: [1], [option]: () => 1 }), new RegExp(`"${option}".*un peu de peau`));
+});
+
+test('moves the edge between two colours', () => {
+  // A ball painted white above a line that leans, and blue below: the line becomes level.
+  const model = sample();
+  const size = 64;
+  const data = new Uint8ClampedArray(size * size * 4).fill(255);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (y < 32 + (x - 32) * 0.3) data.set([20, 40, 90], (y * size + x) * 4);
+  const uvs = new Float32Array(model.positions.length / 3 * 2).map((_, i) => (i % 2 ? (model.positions[(i >> 1) * 3 + 1] - 40) / 20 : (model.positions[(i >> 1) * 3] + 10) / 20) * 0.98 + 0.01);
+  const { api, finish } = createShapes([{ ...model, surface: { ...model.surface!, uvs, pixels: { width: size, height: size, data } } }]);
+  const near50 = (_: number, y: number) => 4.5 - Math.abs(y - 50);
+  api.take({ name: 'balle', pieces: [1], detail: 0.6, repaint: near50, seam: (x, y) => y - 50 });
+  api.take({ name: 'plan', pieces: [1], detail: 0.6, repaint: near50, seam: { at: [0, 50, 0], towards: [0, 1, 0] } });
+  for (const ball of finish().slice(0, 2)) {
+    assert.equal(countOpenEdges(ball), 0);
+    let [above, below] = [0, 0];
+    for (let t = 0; t < ball.indices.length; t += 3) {
+      const v = [...ball.indices.subarray(t, t + 3)];
+      const y = v.reduce((sum, i) => sum + ball.positions[i * 3 + 1], 0) / 3;
+      const [r] = v.map((i) => colorAt(ball, i)[0]).toSorted((a, b) => a - b).slice(1);
+      if (y > 50) { above++; near(r, 1, 0.03); } else { below++; near(r, 20 / 255, 0.03); }
+    }
+    assert.ok(above > 100 && below > 100);
+  }
+  assert.throws(() => api.take({ name: 'a', pieces: [1], seam: () => 1 }), /repaint/);
+});
+
+test('paints clean marks over a blurred image', () => {
+  const model = sample();
+  // Noise everywhere, but for one pale corner, as in the image of a real model.
+  const data = new Uint8ClampedArray(64 * 64 * 4).map((_, i) => (i % 4 === 3 ? 255 : (i >> 2) % 64 > 40 && i >> 8 > 40 ? 220 : 120 + (i * 37) % 90));
+  const uvs = new Float32Array(model.positions.length / 3 * 2).map((_, i) => ((i * 7) % 16) / 16 + 0.02);
+  const { api, finish } = createShapes([{ ...model, surface: { ...model.surface!, uvs, pixels: { width: 64, height: 64, data } } }]);
+  const ring = (_: number, y: number) => 2 - Math.abs(y - 50);
+  api.take({ name: 'anneau', pieces: [1], color: '#2e2320', paint: { color: '#47794c', where: ring }, detail: 0.6 });
+  const [ball] = finish();
+  assert.equal(countOpenEdges(ball), 0);
+  let marked = 0;
+  for (let t = 0; t < ball.indices.length; t += 3) {
+    const v = [...ball.indices.subarray(t, t + 3)];
+    const y = v.reduce((sum, i) => sum + ball.positions[i * 3 + 1], 0) / 3;
+    const mine = ring(0, y) > 0;
+    if (mine) marked++;
+    // Not a single triangle is between the two colours. colorAt is 0.02 off on the darkest ones.
+    for (const i of v) colorAt(ball, i).slice(0, 3).forEach((c, k) => near(c, (mine ? [0x47, 0x79, 0x4c] : [0x2e, 0x23, 0x20])[k] / 255, 0.03));
+  }
+  assert.ok(marked > 100);
+  assert.throws(() => api.take({ name: 'a', pieces: [1], paint: { color: 'vert', where: ring } }), /#rrggbb/);
+});
+
+test('ends a cut with a round end', () => {
+  // Half a ball of radius 10, given back the half that it lost.
+  const { api, finish } = createShapes([sample()]);
+  api.take({ name: 'rond', pieces: [1], keep: { at: [0, 50, 0], towards: [0, 1, 0] }, close: (_x, y) => (y < 51 ? 10 : false) });
+  api.take({ name: 'plat', pieces: [1], keep: { at: [0, 50, 0], towards: [0, 1, 0] }, close: () => true });
+  const [round, flat] = finish();
+  for (const p of [round, flat]) assert.equal(countOpenEdges(p), 0);
+  near(boundsOf(round)[0][1], 40, 0.01);
+  near(boundsOf(flat)[0][1], 50, 0.01);
+  near(volume(round), volume(flat) * 2, 60);
+  for (let i = 0; i < round.positions.length; i += 3) {
+    const at = [round.positions[i], round.positions[i + 1] - 50, round.positions[i + 2]];
+    near(Math.hypot(...at), 10, 0.15);
+    assert.ok(at.reduce((sum, v, k) => sum + v * round.normals[i + k], 0) > 9.5);
+  }
 });
 
 test('explains mistakes in what a script takes', () => {
@@ -212,3 +292,98 @@ function createShapesFrom(script: (api: ReturnType<typeof createShapes>['api']) 
   script(api);
   return finish();
 }
+
+test('a round end leaves from an edge that goes up and down', () => {
+  const { api, parts } = createShapes();
+  api.ellipsoid({ name: 'crâne', color, center: [0, 50, 0], radius: [10, 10, 10], segments: 48 });
+  const edge = (x: number, _y: number, z: number) => 53 + 2 * Math.cos(2 * Math.atan2(x, z));
+  const open = clip(refine(parts[0], (x, y, z) => edge(x, y, z) - y, 1), (x, y, z) => edge(x, y, z) - y);
+  const closed = closeHoles(open, () => 7);
+  assert.equal(countOpenEdges(closed), 0);
+  near(boundsOf(closed)[1][1], 60, 0.4);
+  // Like the ball it was cut from: no fold goes inside.
+  near(volume(closed), volume(parts[0]), volume(parts[0]) * 0.04);
+});
+
+test('a skull goes on into a ball, from an edge that goes up and down', () => {
+  const { api, parts } = createShapes();
+  api.ellipsoid({ name: 'tête', color, center: [0, 50, 0], radius: [10, 10, 10], segments: 48 });
+  // A slanted edge, from the top of the forehead to the nape, that waves.
+  const edge = (x: number, y: number, z: number) => 50 + 0.7 * z + Math.cos(4 * Math.atan2(x, z)) - y;
+  const open = clip(refine(parts[0], edge, 1), edge);
+  const added = (ball: Ball) => {
+    const closed = closeHoles(open, () => ball);
+    assert.equal(countOpenEdges(closed), 0);
+    const points = Array.from({ length: (closed.positions.length - open.positions.length) / 3 }, (_, i) => {
+      const at = open.positions.length + i * 3;
+      return { at: [...closed.positions.subarray(at, at + 3)], normal: [...closed.normals.subarray(at, at + 3)] };
+    });
+    return { closed, points };
+  };
+  // Given back the ball it was cut from, nothing shows.
+  const same = added({ center: [0, 50, 0], radius: [10, 10, 10] });
+  for (const { at: [x, y, z], normal } of same.points) {
+    near(Math.hypot(x, y - 50, z), 10, 0.12);
+    assert.ok((x * normal[0] + (y - 50) * normal[1] + z * normal[2]) / 10 > 0.98);
+  }
+  near(volume(same.closed), volume(parts[0]), volume(parts[0]) * 0.01);
+  // A larger ball: the skin leaves the edge smoothly, then settles on it.
+  const large = added({ center: [0, 51, -1], radius: [11, 11, 12] });
+  const far = large.points.map(({ at: [x, y, z] }) => Math.hypot(x / 11, (y - 51) / 11, (z + 1) / 12));
+  assert.ok(Math.max(...far) < 1.03);
+  assert.ok(far.filter((v) => Math.abs(v - 1) < 0.001).length > far.length * 0.4);
+  assert.ok(volume(large.closed) > volume(parts[0]));
+  assert.throws(() => closeHoles(open, () => ({ center: [0, 0, 0], radius: [1, 0, 1] })), /boule/);
+  // Without its image, the shades of the edge fade into one before the top: no star there.
+  const count = open.positions.length / 3;
+  const colors = Float32Array.from({ length: count * 4 }, (_, i) => (i % 4 === 3 ? 1 : 0.4 + 0.1 * Math.sin(open.positions[Math.floor(i / 4) * 3])));
+  const uvs = Float32Array.from({ length: count * 2 }, (_, i) => (i % 97) / 97);
+  const shaded = closeHoles({ ...open, surface: { tint: '#ffffff', alpha: 1, mode: 'opaque' as const, cutoff: 0.5, doubleSided: false, uvs, colors, bare: true } }, () => ({ center: [0, 50, 0], radius: [10, 10, 10] }));
+  const top = same.points.at(-1)!.at;
+  const tops = Array.from({ length: shaded.positions.length / 3 }, (_, i) => i).filter((i) => Math.hypot(...top.map((v, k) => shaded.positions[i * 3 + k] - v)) < 0.01);
+  assert.ok(tops.length > 50);
+  for (const i of tops) near(shaded.surface.colors[i * 4], shaded.surface.colors[tops[0] * 4], 1e-6);
+});
+
+test('a lid lower than its edge goes straight down, lit from above', () => {
+  const { api, parts } = createShapes();
+  api.ellipsoid({ name: 'épaules', color, center: [0, 50, 0], radius: [10, 10, 10], segments: 48 });
+  const edge = (x: number, z: number) => 53 + Math.cos(2 * Math.atan2(x, z));
+  const open = clip(refine(parts[0], (x, y, z) => edge(x, z) - y, 1), (x, y, z) => edge(x, z) - y);
+  const closed = closeHoles(open, () => -3);
+  assert.equal(countOpenEdges(closed), 0);
+  let seen = 0;
+  for (let i = open.positions.length; i < closed.positions.length; i += 3) {
+    const [x, y, z] = closed.positions.subarray(i, i + 3);
+    const wide = Math.hypot(x, z);
+    if (wide > 9) continue;
+    seen++;
+    assert.ok(closed.normals[i + 1] > 0.5);
+    near(y, 50 + ((edge(x, z) - 50) * wide) / Math.sqrt(100 - (edge(x, z) - 50) ** 2), 0.15);
+  }
+  assert.ok(seen > 100);
+});
+
+test('takes off the shading that a garment left on a limb', () => {
+  const arm = sample();
+  const bent = { ...arm, normals: arm.normals.map((v, i) => (arm.positions[i - (i % 3)] > 30 ? [0, 1, 0][i % 3] : v)) };
+  const smooth = soften(bent, (x) => (x > 30 ? 1 : 0));
+  for (let i = 0; i < arm.positions.length; i += 3) {
+    const [x, y, z] = arm.positions.subarray(i, i + 3);
+    if (x < 30) assert.deepEqual([...smooth.normals.subarray(i, i + 3)], [...arm.normals.subarray(i, i + 3)]);
+    // Not at the very end, where the lid is flat.
+    else if (x > 32 && x < 38 && Math.hypot(y - 51, z) > 1) assert.ok([0, 1, 2].reduce((sum, k) => sum + smooth.normals[i + k] * arm.normals[i + k], 0) > 0.8);
+  }
+});
+
+test('what is painted again takes its colour from a flat place of the relief', () => {
+  const [width, height] = [12, 6];
+  const image = new Uint8ClampedArray(width * height * 4).fill(255);
+  for (let i = 0; i < width * height; i++) if (i % width >= 6) image.set([200, 200, 200], i * 4);
+  const relief = new Uint8ClampedArray(width * height * 4).fill(128);
+  for (let i = 0; i < width * height; i++) if (i % width < 6) relief[i * 4] = 170;
+  assert.ok(brightest({ width, height, data: image }).u < 0.5);
+  assert.ok(brightest({ width, height, data: image }, { width, height, data: relief }).u > 0.5);
+  // No flat place at all: the palest one will do.
+  assert.ok(brightest({ width, height, data: image }, { width, height, data: relief.map(() => 200) }).u < 0.5);
+});

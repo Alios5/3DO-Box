@@ -2,7 +2,8 @@ import SandboxWorker from './sandbox.worker.ts?worker&inline';
 import type { Rig } from './rig.ts';
 import type { Part } from './shapes.ts';
 
-const TIMEOUT = 10_000;
+/** Long enough for a detailed character on a busy computer: a script that never ends is still stopped. */
+const TIMEOUT = 30_000;
 
 /** Runs a character script away from the app and returns what it built, from nothing or from an imported model. */
 export async function runCode(code: string, model: Part[] = []): Promise<{ parts: Part[]; rig: Rig }> {
@@ -11,7 +12,7 @@ export async function runCode(code: string, model: Part[] = []): Promise<{ parts
   // A script that takes nothing from a heavy model doesn't have to wait for its copy.
   const bare = (/\btake\b/.test(code) ? model : []).map((part) => ({ ...part, surface: part.surface && { ...part.surface, bitmap: undefined, maps: undefined } }));
   const { parts, rig } = await new Promise<{ parts: Part[]; rig: Rig }>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Le script a dépassé 10 secondes.')), TIMEOUT);
+    const timer = setTimeout(() => reject(new Error('Le script a dépassé 30 secondes.')), TIMEOUT);
     worker.onmessage = ({ data }) => {
       clearTimeout(timer);
       if (data.parts) resolve(data);

@@ -10,6 +10,8 @@ export interface Spring {
   damping: number;
   /** How much of the tilt it gives back to keep hanging down. */
   hang: number;
+  /** For what lies against the body, such as a cord on a chest: the way out, which it never swings back from. */
+  away?: Vec3;
 }
 export interface Bone {
   id: string;
@@ -155,10 +157,20 @@ function framed(dir: Vec3, side: Vec3, newDir: Vec3, newSide: Vec3): Quat {
 /** One bone for the whole shape, or up to four per vertex. */
 export type Binding = { bone: number } | { joints: Uint16Array; weights: Float32Array };
 
-/** How far a point is from a bone. The last bone of a limb goes on past its end, for the fingers and the toes. */
-function toBone(p: Vec3, { at: a, to: b }: Bone, last: boolean): number {
+/** What keeps part of a shape on one bone: how much for each vertex, from 0 to 1. The rest follows the bones around it. */
+export interface Held {
+  bone: string;
+  amounts: Float32Array;
+}
+
+/**
+ * How far a point is from a bone. The last bone of a limb goes on past its end, for the fingers and the toes, but
+ * not much further than its own length: a lock of hair would point at a hand far below, and drag it along.
+ */
+function toBone(p: Vec3, { at: a, to: b, radius }: Bone, last: boolean): number {
   const ab = sub(b, a);
-  const t = clamp(dot(sub(p, a), ab) / (dot(ab, ab) || 1), 0, last ? Infinity : 1);
+  const size = length(ab) || 1;
+  const t = clamp(dot(sub(p, a), ab) / size ** 2, 0, last ? 2 + (2 * radius) / size : 1);
   return length(sub(p, add(a, ab, t)));
 }
 
@@ -221,7 +233,7 @@ export function sharing(bones: Bone[]) {
 }
 
 /** Ties a shape to the bones. `only` keeps it to some of them: with a single one, it stays rigid. */
-export function bind({ positions }: Pick<Mesh, 'positions'>, bones: Bone[], only?: string[]): Binding {
+export function bind({ positions, held }: Pick<Mesh, 'positions'> & { held?: Held }, bones: Bone[], only?: string[]): Binding {
   const kept = bones.flatMap((b, i) => (!only?.length || only.includes(b.id) ? [i] : []));
   if (kept.length === 1) return { bone: kept[0] };
   // The others are left out altogether: a ponytail tied to the head may hang lower than the neck.
@@ -234,8 +246,14 @@ export function bind({ positions }: Pick<Mesh, 'positions'>, bones: Bone[], only
   const joints = new Uint16Array(count * 4);
   const weights = new Float32Array(count * 4);
   const parts = new Float64Array(kept.length);
+  const holder = held ? kept.findIndex((i) => bones[i].id === held.bone) : -1;
   for (let v = 0; v < count; v++) {
     share([positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]], parts);
+    if (holder >= 0) {
+      const k = held!.amounts[v];
+      for (let i = 0; i < parts.length; i++) parts[i] *= 1 - k;
+      parts[holder] += k;
+    }
     const best = [...kept.keys()].filter((i) => parts[i] > LEAST).sort((a, b) => parts[b] - parts[a]).slice(0, 4);
     const sum = best.reduce((s, i) => s + parts[i], 0);
     best.forEach((i, k) => {
@@ -293,8 +311,25 @@ function fold(bones: Bone[], bone: number, { points, turns }: Pick<Frame, 'point
 /** Lets a hanging bone give back part of the tilt it got from the others. It keeps facing the same way. */
 const hung = (q: Quat, hang: number): Quat => (hang ? times(partly(between(rotate(q, [0, 1, 0]), [0, 1, 0]), hang), q) : q);
 
+/** Keeps a bone that lies against something from going into it: at rest it touches, and it can only move away. */
+function outside({ at, to, spring }: Bone, carrier: Quat, turn: Quat): Quat {
+  if (!spring?.away) return turn;
+  const rest = sub(to, at);
+  const way = unit(spring.away);
+  const least = dot(rest, way);
+  const out = rotate(carrier, way);
+  const now = rotate(turn, rest);
+  if (dot(now, out) >= least) return turn;
+  const flat = (v: Vec3) => add(v, out, -dot(v, out));
+  let along = flat(now);
+  if (length(along) < 1e-3) along = flat(rotate(carrier, rest));
+  if (length(along) < 1e-3) return turn;
+  const aim = add([out[0] * least, out[1] * least, out[2] * least], unit(along), Math.sqrt(Math.max(0, dot(rest, rest) - least ** 2)));
+  return times(between(unit(now), unit(aim)), turn);
+}
+
 /** Where a pose puts each bone. `sway` lets the springs change a bone on the way. */
-export function frameOf(bones: Bone[], pose: Pose, sway?: (bone: number, point: Vec3, turn: Quat) => Quat): Frame {
+export function frameOf(bones: Bone[], pose: Pose, sway?: (bone: number, point: Vec3, turn: Quat, carrier: Quat) => Quat): Frame {
   const own = bones.map(({ id }) => (pose[id]?.turn ? quatOf(pose[id].turn) : STILL));
   const out = restFrame(bones);
   for (const [id, { amount }] of Object.entries(pose)) if (amount) out.amounts[id] = amount;
@@ -309,8 +344,9 @@ export function frameOf(bones: Bone[], pose: Pose, sway?: (bone: number, point: 
       out.turns[i] = pose[b.id]?.steady ? own[i] : times(out.turns[b.parent], own[i]);
     }
     if (!b.spring) return;
-    out.turns[i] = hung(out.turns[i], b.spring.hang);
-    if (swinging && sway) out.turns[i] = sway(i, out.points[i], out.turns[i]);
+    const carrier = parent ? out.turns[b.parent] : STILL;
+    out.turns[i] = outside(b, carrier, hung(out.turns[i], b.spring.hang));
+    if (swinging && sway) out.turns[i] = sway(i, out.points[i], out.turns[i], carrier);
   });
   run(false);
   bones.forEach(({ id }, i) => {
@@ -420,6 +456,12 @@ export function mirroredPose(bones: Bone[], pose: Pose): Pose {
 }
 
 const NONE: Vec3 = [0, 0, 0];
+/** Part of the way from one turn to another, by the shortest way. */
+const turned = (from: Vec3 = NONE, to: Vec3 = NONE, k: number): Vec3 => {
+  const [a, b] = [quatOf(from), quatOf(to)];
+  return turnOf(times(partly(times(b, back(a)), k), a));
+};
+
 /** Part of the way from one pose to another. */
 export function blend(a: Pose, b: Pose, k: number): Pose {
   const way = (from: Vec3 = NONE, to: Vec3 = NONE) => from.map((v, i) => v + (to[i] - v) * k) as Vec3;
@@ -428,8 +470,35 @@ export function blend(a: Pose, b: Pose, k: number): Pose {
     if (from.amount || to.amount) return [id, { amount: (from.amount ?? 0) + ((to.amount ?? 0) - (from.amount ?? 0)) * k }];
     const reach = from.reach && to.reach ? way(from.reach, to.reach) : from.reach ?? to.reach;
     const pole = from.pole && to.pole ? way(from.pole, to.pole) : from.pole ?? to.pole;
-    return [id, { turn: way(from.turn, to.turn), move: way(from.move, to.move), ...(reach && { reach }), ...(pole && { pole }), ...((from.steady || to.steady) && { steady: true }) }];
+    // Three angles may jump while the bone itself hardly turns.
+    const far = (from.turn ?? NONE).some((v, i) => Math.abs(v - (to.turn ?? NONE)[i]) > 90);
+    return [id, { turn: far ? turned(from.turn, to.turn, k) : way(from.turn, to.turn), move: way(from.move, to.move), ...(reach && { reach }), ...(pole && { pole }), ...((from.steady || to.steady) && { steady: true }) }];
   }));
+}
+
+/**
+ * Part of the way between two poses as a script writes them. Where only one of them brings a hand or a foot to a
+ * place, that limb is first turned into angles: the hand leaves what it holds without a jump.
+ */
+export function mixed(bones: Bone[], first: Written, second: Written, k: number): Written {
+  const poses = [spelled(bones, first), spelled(bones, second)];
+  const [a, b] = poses.map((pose, n) => {
+    const other = poses[1 - n];
+    const alone = bones.flatMap(({ id }, i) => {
+      const [reach, steady] = (['reach', 'steady'] as const).map((key) => Boolean(pose[id]?.[key] && !other[id]?.[key]));
+      return reach || steady ? [{ id, i, reach, steady }] : [];
+    });
+    if (!alone.length) return pose;
+    const angles = solved(bones, pose);
+    const out = { ...pose };
+    for (const { id, i, reach, steady } of alone) {
+      const { reach: to, pole, steady: still, ...rest } = out[id];
+      out[id] = { ...rest, ...(!reach && to && { reach: to, ...(pole && { pole }) }), ...(steady ? { turn: angles[id]?.turn } : still && { steady: still }) };
+      if (reach) for (const limb of limbOf(bones, i) ?? []) out[bones[limb].id] = { ...out[bones[limb].id], turn: angles[bones[limb].id]?.turn };
+    }
+    return out;
+  });
+  return Object.fromEntries(Object.entries(blend(a, b, k)).map(([id, turn]) => [id, (a[id] ?? b[id]).amount !== undefined ? turn.amount ?? 0 : { ...turn, turn: turned(a[id]?.turn, b[id]?.turn, k) }]));
 }
 
 /** Where an animation is after so many seconds. */
@@ -450,7 +519,7 @@ export function playback({ duration, loop }: Pick<Animation, 'duration' | 'loop'
 }
 
 /** The height of the lowest point of some shapes in each pose: 0 is the ground. */
-export function lowest(shapes: (Pick<Mesh, 'positions' | 'normals'> & { bones?: string[] })[], bones: Bone[], poses: Pose[]): number[] {
+export function lowest(shapes: (Pick<Mesh, 'positions' | 'normals'> & { bones?: string[]; held?: Held })[], bones: Bone[], poses: Pose[]): number[] {
   const tied = shapes.map((s) => ({ s, binding: bind(s, bones, s.bones), p: new Float32Array(s.positions.length), n: new Float32Array(s.normals.length) }));
   return poses.map((pose) => {
     const m = matrices(bones, frameOf(bones, pose));
@@ -567,7 +636,7 @@ export function createSprings(bones: Bone[]) {
       let frame!: Frame;
       for (let n = 0; n < steps; n++) {
         calm = true;
-        frame = frameOf(bones, pose, (i, from, turn) => {
+        frame = frameOf(bones, pose, (i, from, turn, carrier) => {
           const { at, to, spring } = bones[i];
           const { stiffness, damping } = spring!;
           const rest = rotate(turn, sub(to, at));
@@ -581,11 +650,12 @@ export function createSprings(bones: Bone[]) {
           const swing = between(before, now);
           const angle = 2 * Math.acos(clamp(swing[3], -1, 1));
           const kept = angle > WIDEST ? partly(swing, WIDEST / angle) : swing;
-          const point = add(from, rotate(kept, rest));
+          const ends = outside(bones[i], carrier, times(kept, turn));
+          const point = add(from, rotate(ends, sub(to, at)));
           const real = sub(point, tip.point).map((v) => v / STEP) as Vec3;
           tips.set(i, { point, speed: real });
           if (length(real) > 0.05 || length(sub(point, goal)) > 0.01) calm = false;
-          return times(kept, turn);
+          return ends;
         });
       }
       return frame;

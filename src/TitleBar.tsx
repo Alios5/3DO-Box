@@ -115,6 +115,12 @@ export function TitleBar() {
       },
       item('Plein écran', c.fullscreen, 'F11'),
     ],
+    Claude: [
+      item('Séparer la tenue du corps…', () => c.ask('split'), '', !project?.model?.parts.length),
+      item('Vérifier et corriger les raccords…', () => c.ask('joints'), '', !project?.parts.length),
+      line,
+      item('Contrôler le personnage', c.check, '', !project?.parts.length),
+    ],
     Aide: [
       item('Raccourcis clavier', c.shortcuts),
       item('Copier la commande pour Claude Code', c.copyCommand, '', !url),

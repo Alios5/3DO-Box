@@ -15,7 +15,7 @@ export interface Adjustment {
   /** Only hidden in the scene: the shape still counts in the comparison. */
   hidden?: boolean;
   removed?: boolean;
-  /** The shape it was put under, whose movements it follows. */
+  /** The shape the user put it under, whose movements it follows. Empty when they took it out of where the script puts it. */
   parent?: string;
 }
 /** Adjustments by shape id. */
@@ -91,7 +91,7 @@ export function tidy({ move, turn, scale, color, material, hidden, removed, pare
   if (made) out.material = made;
   if (hidden) out.hidden = true;
   if (removed) out.removed = true;
-  if (parent) out.parent = parent;
+  if (parent !== undefined) out.parent = parent;
   return Object.keys(out).length ? out : null;
 }
 
@@ -149,12 +149,13 @@ export function adjust(parts: Part[], layers: Layers): Part[] {
 
 // --- Shapes that move together
 
-/** The shape that each one follows: the one it is drawn on, or else the one the user put it under. */
+/** The shape that each one follows: the one it is drawn on, or else the one the user put it under, or else the script. */
 export function parentsOf(parts: Part[], layers: Layers): Map<string, string> {
   const known = new Set(parts.map((p) => p.id));
   const out = new Map<string, string>();
-  for (const { id, on } of parts) {
-    const parent = on ?? layers[id]?.parent;
+  for (const { id, on, under } of parts) {
+    const chosen = layers[id]?.parent;
+    const parent = on ?? (chosen === '' || (chosen !== undefined && known.has(chosen)) ? chosen : under);
     if (parent === undefined || !known.has(parent)) continue;
     // A file may hold a loop: the link that would close it is left out.
     let above: string | undefined = parent;
@@ -191,7 +192,9 @@ export function nest(parts: Part[], layers: Layers, ids: string[], under: string
   let next = layers;
   const put = (id: string, parent: string | undefined) => {
     if (byId.get(id)?.on || (parent !== undefined && branchOf(parts, next, [id]).has(parent))) return;
-    next = change(next, [id], (old) => ({ ...old, parent }));
+    // Back where the script has it, there is nothing left to say.
+    const from = byId.get(id)?.under;
+    next = change(next, [id], (old) => ({ ...old, parent: parent === from ? undefined : parent ?? '' }));
   };
   for (const id of rootsOf(parts, layers, ids)) {
     put(id, target);

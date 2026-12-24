@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import {
   createProject, dividesModel, getProject, listProjects, messageOf, openedProject, openProject, setCode, setLook, setPose, VIEW_LABELS, warnings,
 } from './project.ts';
+import { inspect, lineOf } from './check.ts';
 import { exportModel } from './export.ts';
 import { colorOf, countOpenEdges, pick, piecesOf } from './cut.ts';
 import { originOf, styleOf, tidyLook, type Look, type Material } from './look.ts';
@@ -139,7 +140,7 @@ function manualChanges(): string {
   const lines = Object.entries(openedProject().layers).flatMap(([id, { move, turn, scale, color, material, removed, parent }]) => {
     const list = removed ? ['removed'] : [
       move && `move [${move.join(', ')}]`, turn && `turn [${turn.join(', ')}] degrees`, scale && `scale [${scale.join(', ')}]`, color && `color ${color}`,
-      material && `material (${valuesOf(material)})`, parent && `put under "${parent}", which now carries it when moved by hand`,
+      material && `material (${valuesOf(material)})`, parent !== undefined && (parent ? `put under "${parent}", which now carries it when moved by hand` : 'taken out of the shape that the script puts it under'),
     ].filter(Boolean);
     return list.length ? [`- ${id}: ${list.join(', ')}`] : [];
   });
@@ -256,6 +257,13 @@ const handlers: Record<string, (args: Args) => Promise<Content[]>> = {
     const saved = (await exportModel(false))!;
     return [text(`Saved in ${saved.path}: ${(saved.bytes / 1e6).toFixed(1)} MB, ${saved.shapes} shapes, ${saved.triangles} triangles, ${saved.bones} bones, animations: ${saved.animations.join(', ') || 'none'}.`)];
   },
+  async check() {
+    const { parts, rig } = openedProject();
+    if (!parts.length) throw new Error('Aucun modèle : appelle write_code d’abord.');
+    const found = await inspect(parts, rig);
+    if (!found.length) return [text('Nothing found: no hole, every shape is joined to the others, and nothing comes through the clothes. Look at the joints with render all the same.')];
+    return [text(found.map((f) => `- ${f.sure ? 'Problème' : 'À regarder'} : ${lineOf(f)}`).join('\n'))];
+  },
   async compare(args) {
     const view = viewOf(args);
     const project = openedProject();
@@ -316,6 +324,7 @@ const LABELS: Record<string, string> = {
   set_look: 'règle le rendu',
   set_pose: 'bouge le personnage',
   export: 'exporte le personnage',
+  check: 'contrôle les raccords',
   compare: 'compare',
   render: 'observe le modèle',
 };

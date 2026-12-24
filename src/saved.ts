@@ -14,7 +14,7 @@ const FORMAT = '3do-box';
  */
 const VERSION = 6;
 const versionOf = ({ model, look, layers, pose, voices }: Saved) =>
-  voices?.length ? 6 : Object.values(layers).some((a) => a.parent) ? 5 : pose && Object.keys(pose).length ? 4 : look && Object.keys(look).length ? 3 : Object.values(layers).some((a) => a.material) ? 3 : model ? 2 : 1;
+  voices?.length ? 6 : Object.values(layers).some((a) => a.parent !== undefined) ? 5 : pose && Object.keys(pose).length ? 4 : look && Object.keys(look).length ? 3 : Object.values(layers).some((a) => a.material) ? 3 : model ? 2 : 1;
 const MAX_VERSIONS = 50;
 /** In seconds. */
 export const LONGEST_VOICE = 300;

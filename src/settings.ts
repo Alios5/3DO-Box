@@ -1,3 +1,5 @@
+import type { Finding } from './check.ts';
+import type { RequestKind } from './requests.ts';
 import type { Light, Material } from './look.ts';
 import type { Markers, Pose } from './rig.ts';
 import { createStore } from './store.ts';
@@ -90,8 +92,12 @@ export const ui = createStore<{
   frame: Frame | null;
   draft: Draft | null;
   spin: boolean;
+  /** What the last check found, while it shows. */
+  checked: Finding[] | null;
+  /** The request for Claude being prepared. */
+  asking: RequestKind | null;
   /** What Claude is doing, if it called a tool. */
   activity: string;
   url: string;
   serverProblem: string;
-}>({ mode: 'model', bone: null, boneAt: null, draftPose: null, placing: null, playing: null, speaking: null, paused: false, speed: 1, tool: 'select', selected: [], isolated: null, frame: null, draft: null, spin: false, activity: '', url: '', serverProblem: '' });
+}>({ mode: 'model', bone: null, boneAt: null, draftPose: null, placing: null, playing: null, speaking: null, paused: false, speed: 1, tool: 'select', selected: [], isolated: null, frame: null, draft: null, spin: false, checked: null, asking: null, activity: '', url: '', serverProblem: '' });

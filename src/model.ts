@@ -1,12 +1,12 @@
 // A 3D model made elsewhere and brought into a project.
-import { colorOf } from './cut.ts';
+import { brightest, colorOf } from './cut.ts';
 import { parseGlb, settle } from './glb.ts';
 import type { MapName } from './shapes.ts';
 import type { Part } from './shapes.ts';
 
 const MAX_BYTES = 100 * 1024 * 1024;
-/** Side of the small image that gives the colours. */
-const PIXELS = 512;
+/** Side of the small image that gives the colours: fine enough for a line painted on a shoe. */
+const PIXELS = 1024;
 const TYPE = 'model/gltf-binary';
 
 export interface Model {
@@ -58,7 +58,8 @@ async function shapes(bytes: Uint8Array): Promise<Part[]> {
     // The name of the app comes first, so that a shape of the script can't take the same one.
     const label = (id: string) => (parts.length > 1 ? `Import : ${id}` : 'Modèle importé');
     const maps = Object.fromEntries((Object.entries(numbers) as [MapName, number][]).flatMap(([name, i]) => (pictures[i] ? [[name, pictures[i].bitmap]] : [])));
-    const surface = { ...part.surface!, ...picture, maps };
+    const relief = numbers.relief === undefined ? undefined : pictures[numbers.relief]?.pixels;
+    const surface = { ...part.surface!, ...picture, maps, ...(picture && relief && { pale: brightest(picture.pixels, relief) }) };
     const origin = { ...part.origin };
     const gloss = numbers.gloss === undefined ? undefined : pictures[numbers.gloss]?.pixels.data;
     if (gloss && surface.factors) {

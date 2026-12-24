@@ -10,9 +10,11 @@ import {
 } from './project.ts';
 import { branchOf } from './adjust.ts';
 import { handsOf } from './autorig.ts';
+import { inspect } from './check.ts';
 import { exportModel } from './export.ts';
 import type { HandKind } from './fingers.ts';
 import { styleOf } from './look.ts';
+import type { RequestKind } from './requests.ts';
 import { bytesOf, dataUrl, readModel } from './model.ts';
 import { LONGEST_VOICE } from './saved.ts';
 import { settings, ui, type Settings, type Tool } from './settings.ts';
@@ -21,7 +23,14 @@ import { getViewport, type Look } from './viewport.ts';
 import { listen } from './voice.ts';
 
 /** Someone who can say a sentence. */
-export interface Speaker { id: string; name: string; from: 'Windows' | 'ElevenLabs'; made?: boolean }
+export interface Speaker {
+  id: string; name: string; from: 'Windows' | 'ElevenLabs' | 'KidVoice'; made?: boolean;
+  /** What the service says of the voice, and the address of an example. */
+  about?: string; example?: string;
+}
+/** How each service says a sentence, and the kind of sound it gives. */
+const SAYING = { Windows: ['say', 'audio/wav'], ElevenLabs: ['eleven_say', 'audio/mpeg'], KidVoice: ['kid_say', 'audio/mpeg'] } as const;
+const GENDERS: Record<string, string> = { girl: 'fille', boy: 'garçon', female: 'femme', male: 'homme' };
 
 type Feedback = Pick<ReturnType<typeof AntApp.useApp>, 'message' | 'modal'>;
 
@@ -71,6 +80,8 @@ export function createCommands({ message, modal }: Feedback) {
     choosing = true;
     await job().finally(() => (choosing = false));
   });
+
+  let checking = false;
 
   const askName = (title: string, initial: string, okText: string) =>
     new Promise<string | null>((resolve) => {
@@ -144,6 +155,19 @@ export function createCommands({ message, modal }: Feedback) {
       await attempt(async () => (list = (await invoke<typeof list>('eleven_voices')) ?? []));
       return list.sort((a, b) => Number(b.made) - Number(a.made)).map((s) => ({ ...s, from: 'ElevenLabs' }));
     },
+    /** The credits left on KidVoice, if it is connected. */
+    kidCredits: () => invoke<{ left: number | null } | null>('kid_account').catch(() => null),
+    /** The voices of children of KidVoice, the user's own first. */
+    kidSpeakers: async (): Promise<Speaker[]> => {
+      let list: { id: string; name: string; made: boolean; gender?: string | null; age?: string | null; about?: string | null; example?: string | null }[] = [];
+      await attempt(async () => (list = (await invoke<typeof list>('kid_voices')) ?? []));
+      return list.map(({ id, name, made, gender, age, about, example }) => ({
+        id, made, from: 'KidVoice', about: about ?? undefined, example: example ?? undefined,
+        name: [name, gender && (GENDERS[gender] ?? gender), age && `${age.replace('-', ' à ')} ans`].filter(Boolean).join(', '),
+      }));
+    },
+    /** Plays the example of a voice, which costs nothing. */
+    hearExample: (url: string) => attempt(async () => tryOut(`data:audio/mpeg;base64,${await invoke<string>('kid_example', { url })}`)),
     /** Makes a few voices from a description. */
     design: async (description: string) => {
       let list: { id: string; sound: string }[] = [];
@@ -171,7 +195,7 @@ export function createCommands({ message, modal }: Feedback) {
     say: async (text: string, { id, from }: Speaker) => {
       let said = false;
       await attempt(async () => {
-        const [command, type] = from === 'Windows' ? ['say', 'audio/wav'] : ['eleven_say', 'audio/mpeg'];
+        const [command, type] = SAYING[from];
         const sound = `data:${type};base64,${await invoke<string>(command, { text, voice: id })}`;
         const words = text.trim().replace(/\s+/g, ' ');
         await learn(words.length > 32 ? `${words.slice(0, 30).trimEnd()}…` : words, new Blob([bytesOf(sound)], { type }));
@@ -356,6 +380,34 @@ export function createCommands({ message, modal }: Feedback) {
         title: 'Raccourcis clavier', icon: null, okText: 'Fermer', width: 460,
         content: <dl className="shortcuts">{SHORTCUTS.map(([keys, label]) => <div key={keys}><dt>{label}</dt><dd><kbd>{keys}</kbd></dd></div>)}</dl>,
       }),
+    /** Looks for holes, joints that open and skin through the clothes. */
+    check: () => attempt(async () => {
+      const { session, parts, rig } = openedProject();
+      if (!parts.length) throw new Error('Il n’y a aucun modèle à contrôler.');
+      if (checking) return;
+      checking = true;
+      const done = message.loading('Contrôle du personnage, une dizaine de secondes…', 0);
+      try {
+        const checked = await inspect(parts, rig);
+        if (getProject()?.session === session) ui.set({ checked });
+      } finally {
+        checking = false;
+        done();
+      }
+    }),
+    /** Prepares a request for Claude. */
+    ask: (asking: RequestKind) => ui.set({ asking, checked: null }),
+    copyRequest: (request: string) => attempt(async () => {
+      await navigator.clipboard.writeText(request);
+      message.success('Demande copiée : colle-la dans Claude.');
+    }),
+    openClaude: (request: string) => attempt(async () => {
+      // Claude reads the project that is open here.
+      await saveProject();
+      await invoke('open_claude', { request });
+      ui.set({ asking: null, checked: null });
+      message.success('Claude s’ouvre avec la demande : il te reste à l’envoyer.');
+    }),
     copyCommand: () => attempt(async () => {
       await navigator.clipboard.writeText(`claude mcp add --transport http 3do-box ${ui.get().url}`);
       message.success('Commande copiée : colle-la dans un terminal.');

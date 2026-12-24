@@ -278,7 +278,7 @@ export async function closeProject() {
   clearTimeout(timer);
   for (const m of Object.values(getProject()?.matches ?? {})) URL.revokeObjectURL(m.url);
   projects.set({ project: null });
-  ui.set({ selected: [], isolated: null, frame: null, spin: false, tool: 'select', mode: 'model', bone: null, draftPose: null, placing: null, playing: null, speaking: null });
+  ui.set({ selected: [], isolated: null, frame: null, spin: false, tool: 'select', mode: 'model', bone: null, draftPose: null, placing: null, playing: null, speaking: null, checked: null, asking: null });
 }
 
 export async function openProject(path: string) {

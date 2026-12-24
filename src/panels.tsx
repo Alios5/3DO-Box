@@ -23,6 +23,8 @@ interface RowProps {
   part: Part;
   change?: Adjustment;
   depth: number;
+  /** Whether it can be taken out of a group. */
+  grouped: boolean;
   /** Whether it is folded, or undefined when nothing follows it. */
   folded?: boolean;
   muted: boolean;
@@ -33,7 +35,7 @@ interface RowProps {
   drag: React.HTMLAttributes<HTMLLIElement>;
 }
 
-function LayerRow({ part, change = {}, depth, folded, muted, target, onFold, onPick, drag }: RowProps) {
+function LayerRow({ part, change = {}, depth, grouped, folded, muted, target, onFold, onPick, drag }: RowProps) {
   const c = useCommands();
   const { selected } = useStore(ui);
   const row = useRef<HTMLLIElement>(null);
@@ -53,7 +55,7 @@ function LayerRow({ part, change = {}, depth, folded, muted, target, onFold, onP
     { key: 'isolate', label: 'Isoler, ou tout afficher', onClick: () => c.isolate(ids) },
     { key: 'hide', label: hidden ? 'Afficher' : 'Masquer', onClick: () => setHidden(ids, !hidden) },
     { key: 'reset', label: 'Remettre à zéro', disabled: !changed && ids.length < 2, onClick: () => resetLayers(ids) },
-    { key: 'out', label: 'Sortir du groupe', disabled: !change.parent && ids.length < 2, onClick: () => nestLayers(ids, null) },
+    { key: 'out', label: 'Sortir du groupe', disabled: !grouped && ids.length < 2, onClick: () => nestLayers(ids, null) },
     { type: 'divider' },
     { key: 'remove', label: 'Supprimer', danger: true, onClick: () => removeLayers(ids) },
   ];
@@ -88,6 +90,7 @@ function ModelCard({ model, divided }: { model: Model; divided: boolean }) {
       <div className="actions">
         <Button size="small" disabled={!model.parts.length || divided} title={divided ? 'Impossible une fois le modèle séparé : les coupes ne seraient plus au bon endroit' : 'Tourner le modèle jusqu’à ce qu’il regarde vers l’avant'} onClick={c.turnModel}>Quart de tour</Button>
         <Button size="small" onClick={() => c.importModel()}>Remplacer…</Button>
+        <Button size="small" disabled={!model.parts.length} title="Préparer la demande pour Claude" onClick={() => c.ask('split')}>Séparer la tenue…</Button>
         <Button size="small" danger onClick={c.removeModel}>Retirer</Button>
       </div>
     </Section>
@@ -202,13 +205,13 @@ function LayerList({ project: { source, layers } }: { project: Project }) {
       <div className="layer-tools">
         <Input size="small" allowClear prefix={<Icon name="search" size={14} />} placeholder={`Chercher dans ${kept.length} calque${kept.length > 1 ? 's' : ''}`} aria-label="Chercher un calque" value={query} onChange={(e) => setQuery(e.target.value)} />
         <Button size="small" type="text" disabled={!listed.length} aria-label={allHidden ? 'Afficher ces calques' : 'Masquer ces calques'} title={allHidden ? 'Afficher ces calques' : 'Masquer ces calques'} icon={<Icon name={allHidden ? 'eyeOff' : 'eye'} />} onClick={() => setHidden(listed, !allHidden)} />
-        {dragged.some((id) => layers[id]?.parent) && <div className={`layer-out ${over === null ? 'target' : ''}`} {...landing(null)}>Dépose ici pour sortir du groupe</div>}
+        {dragged.some((id) => parents.has(id)) && <div className={`layer-out ${over === null ? 'target' : ''}`} {...landing(null)}>Dépose ici pour sortir du groupe</div>}
       </div>
       {!shown.length && <Typography.Text type="secondary">Aucun calque ne porte ce nom.</Typography.Text>}
       <ul className={shown.length > 100 ? 'layers many' : 'layers'}>
         {shown.map(({ part, depth }) => (
           <LayerRow
-            key={part.id} part={part} change={layers[part.id]} depth={search ? 0 : depth} muted={Boolean(part.on && layers[part.on]?.hidden)}
+            key={part.id} part={part} change={layers[part.id]} depth={search ? 0 : depth} muted={Boolean(part.on && layers[part.on]?.hidden)} grouped={!part.on && parents.has(part.id)}
             folded={under.has(part.id) && !search ? folded.has(part.id) : undefined} target={over === part.id}
             onFold={() => setFolded((old) => (old.has(part.id) ? new Set([...old].filter((id) => id !== part.id)) : new Set([...old, part.id])))}
             onPick={(e) => pick(part.id, e)}
@@ -247,7 +250,8 @@ const OUT = ' ';
 
 /** Puts the chosen layers under another one, as dragging them in the list does. */
 function ParentField({ project: { source, layers }, ids }: { project: Project; ids: string[] }) {
-  const parents = [...new Set(ids.map((id) => layers[id]?.parent ?? OUT))];
+  const above = parentsOf(source, layers);
+  const parents = [...new Set(ids.map((id) => above.get(id) ?? OUT))];
   const branch = branchOf(source, layers, ids);
   const options = source.filter((p) => !p.on && !branch.has(p.id) && !layers[p.id]?.removed).map((p) => ({ value: p.id, label: p.id }));
   return (

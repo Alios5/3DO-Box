@@ -1,12 +1,14 @@
 import { Alert, Button, Popover, Segmented, Slider, Tabs, Tooltip, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { BoneWindow } from './BoneWindow.tsx';
+import { CheckDialog } from './CheckDialog.tsx';
 import { useCommands } from './commands.tsx';
 import { Icon, type IconName } from './icons.tsx';
 import { LookPanel } from './LookPanel.tsx';
 import { PosePanel } from './PosePanel.tsx';
 import { ImagesPanel, Inspector, LayersPanel, MatchPanel } from './panels.tsx';
 import { choose, messageOf, setLayers, setPose, type Project } from './project.ts';
+import { RequestDialog } from './RequestDialog.tsx';
 import { RigPoints } from './RigPoints.tsx';
 import { ScriptDialog } from './ScriptDialog.tsx';
 import { Edge } from './Section.tsx';
@@ -52,7 +54,7 @@ function SceneOptions() {
 export function Editor({ project, dark }: { project: Project; dark: boolean }) {
   const c = useCommands();
   const prefs = useStore(settings);
-  const { tool, selected, isolated, frame, spin, draft, mode, bone, draftPose, placing, playing, speaking, paused, speed } = useStore(ui);
+  const { tool, selected, isolated, frame, spin, draft, mode, bone, draftPose, placing, playing, speaking, paused, speed, checked, asking } = useStore(ui);
   const host = useRef<HTMLDivElement>(null);
   const [problem, setProblem] = useState('');
   const [script, setScript] = useState(false);
@@ -169,6 +171,7 @@ export function Editor({ project, dark }: { project: Project; dark: boolean }) {
       <Edge side="left" label="Largeur du panneau de gauche" />
       <Edge side="right" label="Largeur du panneau de droite" />
       {script && <ScriptDialog project={project} onClose={() => setScript(false)} />}
+      {asking ? <RequestDialog project={project} kind={asking} findings={checked ?? []} /> : checked && <CheckDialog findings={checked} />}
     </div>
   );
 }

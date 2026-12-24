@@ -185,6 +185,12 @@ html, body, #root { height: 100%; margin: 0; overflow: hidden; }
 .field > span { display: block; font-size: 12px; margin-bottom: 4px; }
 .script { display: flex; flex-direction: column; gap: 12px; }
 .script .code { font-family: var(--ant-font-family-code); font-size: 12px; user-select: text; }
+.findings { margin: 0; padding: 0; list-style: none; max-height: 60vh; overflow: auto; }
+.findings button { width: 100%; display: flex; align-items: flex-start; gap: 4px; padding: 8px; font: inherit; color: inherit; text-align: left; background: none; border: 0; border-radius: 6px; }
+.findings button:not(:disabled) { cursor: pointer; }
+.findings button:not(:disabled):hover { background: var(--ant-control-item-bg-hover); }
+.findings span { overflow-wrap: anywhere; }
+.findings .ant-tag { flex: none; }
 .shortcuts { margin: 0; }
 .shortcuts div { display: flex; justify-content: space-between; padding: 3px 0; }
 .shortcuts dd { margin: 0; }

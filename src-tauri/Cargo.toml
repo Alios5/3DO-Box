@@ -18,4 +18,4 @@ tauri = { version = "2", features = [] }
 tokio = { version = "1", features = ["net", "sync", "time"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Foundation_Collections", "Media_Core", "Media_SpeechSynthesis", "Storage_Streams", "Web_Http_Filters", "Web_Http_Headers"] }
+windows = { version = "0.62", features = ["Foundation_Collections", "Media_Core", "Media_SpeechSynthesis", "Storage_Streams", "System", "Web_Http_Filters", "Web_Http_Headers"] }

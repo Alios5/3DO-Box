@@ -2,7 +2,7 @@
 
 Ce fichier contient tout le contexte du projet, pour le reprendre sur un autre PC ou dans une nouvelle session. À mettre à jour à la fin de chaque phase.
 
-**État au 23 décembre 2026 : phases 1, 2 et 2 bis et atelier terminés. « Little Boy », premier vrai personnage, est construit et validé. Un modèle de Tripo est importé, séparé en parties fermées, avec une tenue creuse et un corps dessous : découpage validé dans l'ensemble par l'utilisateur. Le rendu se choisit maintenant, réaliste ou dessin, avec des matières et une lumière réglables : validé par l'utilisateur. Le squelette (phase 3) est posé sur le modèle importé, et animé : une marche et un repos, validés par l'utilisateur. Un squelette automatique, comme celui de Mixamo, se crée maintenant dans l'app en plaçant quelques points, avec des doigts au choix : main entière, pouce et doigts, ou tous les doigts (à valider). Le visage s'anime : clignements, regard, sourcils et parole, validés par l'utilisateur ; « boy character 3d model » a reçu lui aussi ce visage et ces animations (à valider). L'export en GLB (phase 4) est fait et contrôlé, mais pas encore essayé dans Blender.**
+**État au 24 décembre 2026 : phases 1, 2 et 2 bis et atelier terminés. « Little Boy », premier vrai personnage, est construit et validé. Un modèle de Tripo est importé, séparé en parties fermées, avec une tenue creuse et un corps dessous : découpage validé dans l'ensemble par l'utilisateur. Le rendu se choisit maintenant, réaliste ou dessin, avec des matières et une lumière réglables : validé par l'utilisateur. Le squelette (phase 3) est posé sur le modèle importé, et animé : une marche et un repos, validés par l'utilisateur. Un squelette automatique, comme celui de Mixamo, se crée maintenant dans l'app en plaçant quelques points, avec des doigts au choix : main entière, pouce et doigts, ou tous les doigts (à valider). Le visage s'anime : clignements, regard, sourcils et parole, validés par l'utilisateur ; « boy character 3d model » a reçu lui aussi ce visage et ces animations (à valider). L'export en GLB (phase 4) est fait et contrôlé, mais pas encore essayé dans Blender. Le menu « Claude » de l'app prépare la demande « Séparer la tenue du corps » et contrôle les raccords (à valider). « Alios Boy », premier personnage passé par cette demande, est séparé en grands calques avec leurs sous-calques, un corps et un squelette ; il a maintenant des textures refaites pour le pull et les cheveux, un os souple par mèche, un visage animé les huit animations de « boy », et neuf de plus : sprint, chute et atterrissage maîtrisés, pousser, soulever, porter, lancer, objet trouvé et power-up (à valider). « Grand sister » est séparée à son tour, avec des mains refaites à trois doigts et un pouce, un visage animé, des cheveux souples et les 17 animations de « Alios Boy » (à valider).**
 
 ## Le projet
 
@@ -39,13 +39,13 @@ Le code est sous licence MIT. Le `README.md` présente l'app à quelqu'un qui ne
 
 1. Les images déposées dans l'app sont détourées et mesurées.
 2. Claude appelle un outil MCP. Rust transmet l'appel à l'interface, où se fait tout le travail, puis renvoie la réponse.
-3. Un personnage est **un script JavaScript** qui appelle `loft`, `ellipsoid`, `tube`, `strand`, `cloth`, `layer`, `take`, `drop`, `skeleton`, `bone`, `joint`, `pose` et `animation`. Il tourne dans un worker isolé, sans réseau ni fichiers, arrêté après 10 secondes.
+3. Un personnage est **un script JavaScript** qui appelle `loft`, `ellipsoid`, `tube`, `body`, `strand`, `cloth`, `layer`, `take`, `drop`, `skeleton`, `bone`, `joint`, `mix`, `pose` et `animation`. Il tourne dans un worker isolé, sans réseau ni fichiers, arrêté après 30 secondes.
 4. L'app compare le contour du modèle à chaque image et donne un score. Claude corrige jusqu'à ce que ça corresponde.
 5. L'utilisateur peut régler chaque forme à la main dans la scène. Ses réglages s'ajoutent au script sans le modifier.
 
 Repères : le personnage mesure 100 unités, `y = 0` au sol, `x = 0` et `z = 0` sur l'axe de la tête. Il regarde vers `+z` et sa main gauche est en `+x`. Le profil regarde vers la droite de l'image.
 
-Outils MCP : `list_projects`, `open_project`, `create_project`, `get_references`, `measure`, `read_code`, `write_code`, `set_look`, `set_pose`, `export`, `compare`, `render`. Leur description est dans `src/tools.json` et la méthode donnée à Claude dans `src/instructions.md`.
+Outils MCP : `list_projects`, `open_project`, `create_project`, `get_references`, `measure`, `read_code`, `write_code`, `set_look`, `set_pose`, `export`, `check`, `compare`, `render`. Leur description est dans `src/tools.json` et la méthode donnée à Claude dans `src/instructions.md`.
 
 ### Projets
 
@@ -67,8 +67,24 @@ Un projet peut contenir **un modèle GLB fait ailleurs**, par exemple avec Tripo
 - `take`, dans le script, prend des morceaux du modèle, les coupe selon un plan ou selon une ligne quelconque, ferme les trous ou donne une épaisseur (`src/cut.ts`).
 - Un modèle d'une seule surface, sans couleur, se découpe aussi : `folds` le sépare le long de ses plis (manche et poignet, mèche et crâne) et `cut` trace les lignes qu'il n'a pas, d'après les images (ligne des cheveux, œil, rayure). `read_code` avec `folds` donne les numéros de ces morceaux.
 - `heal`, option de `take`, efface un relief ou un dessin de la peau : la surface est retendue d'après ce qui l'entoure, avec sa couleur. `drop` laisse des morceaux hors de la scène. Avec `skin`, une paupière (`layer`) prend la couleur de la peau dessous. Ces couleurs sont portées par les points, sans image.
+- `repaint`, autre option de `take`, efface seulement la couleur et garde la forme : l'ombre d'une manche ou la couleur d'un short, peintes sur la peau d'un bras ou d'une jambe. Le membre reste alors une seule forme, et l'image d'origine reste partout ailleurs. Avec `seam`, un plan ou une ligne que les couleurs ne traversent pas, il déplace un bord peint, en restant net.
+- `paint`, autre option de `take`, donne une couleur unie à un endroit choisi, avec un bord net : les anneaux d'une mèche, que l'image rendait flous. Seul avec `color`, il met d'abord la couleur de fond, puis les marques.
+- `close` peut donner un nombre : la forme se termine alors par un bout arrondi de cette longueur, d'une seule surface avec elle. Le bord peut monter et descendre, comme autour d'un crâne. Plus bas que le bord, il fait une pente droite vers le milieu, comme une épaule vers le cou. `close` peut aussi donner une boule, `{ center, radius }` : la surface part du bord avec sa propre pente, puis suit la boule, pour un crâne rond sous les cheveux.
+- `smooth` retire l'ombrage que laisse un vêtement là où il touchait un membre (haut d'une jambe, poignet) : c'est ce qui rendait le raccord avec le corps visible.
+- `hold` garde une partie d'une forme sur un seul os : la capuche reste sur la poitrine quand les bras bougent, et n'est plus étirée aux épaules.
+- `body` fait un corps d'une seule peau : ses volumes se fondent les uns dans les autres, et il prolonge la tête, les bras et les jambes du modèle à partir de leur coupe, avec leur contour et leur couleur (`src/body.ts`).
 - Dès qu'un script l'utilise, ses formes remplacent le modèle dans la scène, et ce qu'il n'a pas pris reste dans « Reste du modèle ». « Quart de tour » est alors désactivé, car les coupes ne seraient plus au bon endroit.
 - Le GLB d'origine est gardé entier dans le `.3dobox` (format 2). Les projets sans modèle restent au format 1. Le format 3 sert seulement quand un rendu ou une matière a été choisi, le format 4 quand une pose est gardée, le format 5 quand un calque est rangé dans un autre, le format 6 quand le projet a des voix.
+
+### Demandes à Claude et contrôle
+
+Menu « Claude » de la barre de titre, et bouton « Séparer la tenue… » du modèle importé.
+
+- **Demandes prêtes** : « Séparer la tenue du corps » et « Vérifier et corriger les raccords ». Le texte, en français, nomme le projet ouvert, donne la méthode entière et demande un contrôle à la fin. On peut y ajouter ses précisions (`src/requests.ts`, `src/RequestDialog.tsx`).
+- **« Ouvrir dans Claude »** : le lien `claude://code/new` ouvre une nouvelle session de l'app Claude avec la demande déjà écrite. L'utilisateur l'envoie lui-même : un serveur MCP ne peut pas lancer une demande, c'est Claude qui l'appelle. Le dossier est ce dépôt en développement, sinon `Documents/3DO-Box`, où l'app écrit un `.mcp.json` s'il manque (`src-tauri/src/claude.rs`).
+- **« Copier la demande »** : pour une session déjà ouverte.
+- **« Contrôler le personnage »**, ou l'outil MCP `check` : `src/check.ts` cherche les trous, les formes reliées à rien, les raccords qui s'ouvrent et la peau qui traverse les habits dans les poses et six moments de chaque animation, les changements de couleur à un raccord, la couleur des habits restée sur la peau, les surfaces en double, ce qui reste du modèle et les pieds dans le sol. « Problème » se voit sûrement, « À regarder » peut être caché ou voulu. Un clic choisit les calques.
+- Limites : le visage et les formes sur ressort (mèches, cordons) ne sont pas contrôlés en mouvement. Il compte les calques masqués et les réglages manuels. Environ 10 secondes.
 
 ### Réglages manuels
 
@@ -78,7 +94,9 @@ Chaque forme du script est un calque, reconnu par son nom (`main`, `main (miroir
 
 **Choisir plusieurs calques** : Ctrl clic dans la scène ou la liste, Maj clic dans la liste pour une suite, ou Maj glisser dans la scène avec l'outil « Sélectionner », pour prendre ce qui est entièrement dans le cadre, même caché derrière. Les outils agissent alors sur l'ensemble, autour du milieu des formes.
 
-Dans les deux cas, le mouvement est écrit dans le réglage de chaque calque (`src/adjust.ts`) : rien d'autre ne dépend du groupe. Un script qui déplace une forme ne déplace donc pas celles rangées dedans. « Remettre à zéro » et `reset_manual_changes` gardent les groupes.
+Le script peut aussi ranger une forme, avec l'option `parent` : « mèche avant gauche 1 » dans « cheveux », lui-même dans « tête ». Ce que l'utilisateur range ou sort à la main passe avant.
+
+Quand l'utilisateur range ou déplace des calques, le mouvement est écrit dans le réglage de chaque calque (`src/adjust.ts`) : rien d'autre ne dépend du groupe. Un script qui déplace une forme ne déplace donc pas celles rangées dedans. « Remettre à zéro » et `reset_manual_changes` gardent les groupes.
 
 Un calque masqué l'est seulement dans la scène et dans les images exportées : il compte toujours dans le score et Claude le voit.
 
@@ -103,12 +121,13 @@ Le squelette est décrit dans le script, au repos, avec les formes. Il ne change
 - **`skeleton`** : tout le squelette habituel en un seul appel, à partir de points : menton, entrejambe, épaules, coudes, poignets, genoux, chevilles. Il crée 21 os aux noms habituels et remplace ceux du même nom écrits avant lui. Les autres os du script (une natte, par exemple) sont gardés s'ils tiennent encore à quelque chose. Sans `pose` dans le script, trois poses sont ajoutées.
 - **Squelette automatique dans l'app** : onglet « Pose », « Créer un squelette » ou, en haut de l'onglet, « Refaire le squelette… ». L'app cherche les points sur la silhouette de face, l'utilisateur les fait glisser, puis l'app écrit la ligne `skeleton(…)` dans le script (annulable). Un nouveau placement change cette même ligne.
 - **`joint`** : donne l'endroit d'une articulation au repos. Les pas calculés à partir de `joint('pied gauche')` gardent les pieds au sol quand le squelette est refait.
+- **`mix`** : `mix(poseA, poseB, k)` donne une pose entre deux autres, à l'intérieur d'une animation. Une main tenue à un endroit par `reach` y revient au balancement libre sans à-coup.
 - **Doigts** : dans `skeleton`, `left` accepte `hand`, avec un début et un bout par doigt : `{ thumb, fingers }` pour le pouce et tous les autres ensemble, ou `{ thumb, index, middle, ring, little }`. Sans `hand`, la main reste d'un bloc. Chaque doigt a deux os, « index gauche » et « index gauche 2 ». L'app cherche les doigts sur la surface (`src/fingers.ts`) ; à défaut, elle propose un emplacement et le dit. Elle affine la surface des doigts pour qu'ils se plient, sans changer leur aspect au repos.
 - **`curl`** : dans une pose ou une animation, ferme une main ou un doigt, de 0 à 1. Dans l'app, c'est le curseur « Fermer » de la fenêtre de la main, ou « Plier » d'un doigt.
 - **`pose`** : une pose nommée. `turn` tourne un os, en degrés autour des axes de la scène ; `move` le déplace ; `reach` amène une main ou un pied à un point en pliant les deux os d'avant ; `pole` dit où pointe le coude ou le genou.
 - **`steady`** : l'os garde son orientation dans la scène, quoi que fassent les os d'avant. Sert à un pied à plat ou à une tête qui regarde droit.
 - **`animation`** : un mouvement nommé, écrit comme une fonction de `t`, de 0 à 1. Le script est calculé à 30 poses par seconde, et l'app complète entre deux. `travel` est la distance parcourue : le personnage reste sur place et la grille défile sous lui.
-- **`spring`** : l'os balance après le corps puis revient, pour des cheveux ou un tissu. `hang` dit combien il pend droit.
+- **`spring`** : l'os balance après le corps puis revient, pour des cheveux ou un tissu. `hang` dit combien il pend droit. `away`, une direction, sert à ce qui est posé contre le corps, comme un cordon : il s'en écarte, mais n'y rentre jamais.
 - **Dans l'app** : l'onglet « Pose » montre les os et les poses du script. Un clic sur le personnage ou dans la liste choisit l'os et ouvre à côté une petite fenêtre avec ses réglages, qu'on peut déplacer et fermer (la croix, ou Échap ; l'os reste choisi). « Tourner » le tourne ; « Déplacer » sur une main ou un pied plie le membre. Les animations du script s'y jouent aussi, avec pause et vitesse, sans changer la pose gardée. La pose est enregistrée et annulable. Les autres onglets remettent le personnage au repos.
 - **Pour Claude** : `render` accepte une `pose`, sans rien changer dans l'app. Avec `animation`, il montre plusieurs moments côte à côte et la hauteur du point le plus bas, pour voir si les pieds touchent le sol. `set_pose` montre une pose ou joue une animation à l'utilisateur.
 - **Fichiers** : `src/autorig.ts` (recherche des points et os automatiques), `src/RigPoints.tsx` (points dans la scène), `src/rig.ts` (poids, poses, membres qui se plient, ressorts, déformation), `src/PosePanel.tsx` (onglet), `src/BoneWindow.tsx` (petite fenêtre de l'os).
@@ -138,6 +157,8 @@ Section « Voix » de l'onglet « Pose » : un fichier son, ou une phrase dite p
 - **Voix de Windows** : `src-tauri/src/voice.rs`.
 - **« Plus jeune »** : `src/younger.ts` découpe chaque battement de la voix, le raccourcit (gorge plus petite) et le repose plus près du suivant (voix plus aiguë, jusqu'à 290 Hz, un enfant d'environ 8 ans). Le rythme ne change pas, donc la bouche reste juste. Le son d'origine est gardé : seul le réglage, de 0 à 100, est enregistré.
 - **« Enregistrer le son… »** : donne le son tel qu'on l'entend, en WAV s'il est rajeuni, sinon le fichier d'origine.
+- **KidVoice** (kid-voices-ai.com) : `src-tauri/src/kid.rs`, des voix d'enfants, avec leur âge et un exemple gratuit (bouton « Écouter »). La clé vient de `KIDVOICE_API_KEY`, ou de `.env` en développement : sans elle, ces voix ne sont pas dans la liste. Phrase en MP3 avec le modèle `v2` : 10 crédits par tranche de 500 caractères. La clé n'est envoyée ni à la liste publique, ni à l'adresse du son.
+- **Réseau et clés** : `src-tauri/src/web.rs`, partagé par KidVoice et ElevenLabs.
 - **ElevenLabs** : `src-tauri/src/eleven.rs`, avec le client HTTP de Windows, sans bibliothèque ajoutée. La clé vient de `ELEVENLABS_API_KEY`, ou de `.env` en développement, et l'interface ne la reçoit jamais. Liste des voix du compte, phrase (`eleven_v4`), voix créée d'après une description (`eleven_ttv_v4`). La voix proposée d'abord reste celle de Windows, pour ne pas dépenser de crédits sans l'avoir choisi.
 - **Claude** : `read_code` liste les voix et `render` accepte `voice`, pour vérifier la bouche.
 
@@ -163,7 +184,8 @@ Menu Fichier, « Exporter le personnage (GLB)… », ou l'outil MCP `export`, qu
 Pas encore essayé :
 - [x] La connexion depuis Claude Code : elle fonctionne, app ouverte. Après un changement de `tools.json`, il faut relancer l'app, puis ouvrir une nouvelle session Claude Code pour qu'il voie les nouvelles descriptions.
 - [x] De vraies images de personnage
-- [ ] L'installateur créé par `pnpm tauri build`
+- [x] L'app compilée, sans installateur : `pnpm tauri build --no-bundle` donne `src-tauri/target/release/threedo-box.exe` (15 Mo, 6 minutes la première fois). Essayée le 24 décembre 2026 : MCP, ouverture, script, images, contrôle, export et enregistrement. Elle utilise le même port que la version de développement : ne pas ouvrir les deux.
+- [ ] L'installateur créé par `pnpm tauri build` : il faut télécharger NSIS (2,4 Mo), ce que l'utilisateur n'a pas voulu pour l'instant
 
 ### Atelier : l'app comme outil de travail (terminé)
 
@@ -235,7 +257,7 @@ Validé par l'utilisateur le 23 décembre 2026.
 
 Résultat, mesuré sur 7 poses (bras levés, baissés, devant, coudes pliés, genou levé, pas, buste tourné) : la peau ne traverse pas le vêtement de façon visible. Le torse caché sous le t-shirt a été affiné aux aisselles pour cela. Au repos, l'image est identique à celle d'avant le squelette.
 
-Limites : genou levé très haut, une ligne plus sombre se voit sur la cuisse, là où l'ombre peinte du modèle s'arrête. Bras le long du corps, il reste environ 20° d'écart : plus bas, le bras entrerait dans le t-shirt. Pas d'os dans les doigts. Ses cheveux courts et sa tenue n'ont pas de ressort.
+Limites : bras le long du corps, il reste environ 20° d'écart : plus bas, le bras entrerait dans le t-shirt. Pas d'os dans les doigts. Ses cheveux courts et sa tenue n'ont pas de ressort.
 
 ### Squelette automatique, comme Mixamo (à valider)
 
@@ -271,7 +293,7 @@ Mesuré sur la marche : les pieds s'enfoncent de 0,13 unité au plus et suivent 
 
 Six animations sur « another little boy » (à valider), toutes sur place et au niveau du sol, car le jeu déplace lui-même le personnage : « Repos » (6 s), « Marche » (0,9 s), « Course » (0,64 s, jambe avant tendue avant de se poser sur le talon, d'après une image de l'utilisateur), « Saut » (0,75 s, s'arrête dans la pose du sommet ; les pieds quittent le sol à 0,3 s), « Chute » (1,2 s, en boucle) et « Atterrissage » (0,8 s, commence au contact et finit dans la pose du repos). Les mouvements sans boucle sont rejoués par l'app après une pause de 0,8 s. Chaque mèche a son os à ressort et chaque cordon son os, soit 72 os. Un cuir chevelu sombre et un fond vert ont été ajoutés sous les mèches et les cordons, car on voyait la peau quand ils se soulèvent. Les pieds s’enfoncent de 0,7 unité au plus, et le GLB relu donne les mêmes points que l’app.
 
-Un os ajouté tout près d’un vêtement l’entraîne aussi, même avec un petit `radius`, car le dernier os d’une suite se prolonge au-delà de son bout : le faire pointer vers l’extérieur.
+Un os ajouté tout près d’un vêtement l’entraîne aussi, même avec un petit `radius`, car le dernier os d’une suite se prolonge au-delà de son bout, d’environ sa propre longueur : le faire pointer vers l’extérieur. Ce prolongement était sans fin, et la mèche de « Alios Boy » tirait la main baissée : `toBone`, dans `src/rig.ts`, le limite maintenant.
 
 ### Visage animé (terminé)
 
@@ -295,6 +317,9 @@ Validé par l'utilisateur le 23 décembre 2026.
 - [x] « Plus jeune », pour avoir une voix d'enfant à partir d'un adulte
 - [x] Enregistrer le son à côté du GLB
 - [x] ElevenLabs : voix du compte et voix créées d'après une description. Le compte et la liste ont été lus pour de vrai ; la création du son n'a été essayée qu'avec un faux service, pour ne pas dépenser de crédits.
+- [x] KidVoice, demandé par l'utilisateur pour ses personnages enfants. La liste (133 voix) et un exemple ont été lus pour de vrai ; la phrase et le solde n'ont été essayés qu'avec un faux service, car la clé n'était pas encore sur le PC.
+
+Usage de KidVoice (lu le 24 décembre 2026) : permis, même commercial, pour ce qui est créé pendant un abonnement Premium actif. Revendre l'accès à l'API est interdit.
 
 Voix d'enfants chez ElevenLabs (règles lues le 23 décembre 2026) : leur bibliothèque n'en contient aucune, même imitée par un adulte. Il est interdit de leur envoyer l'enregistrement d'une personne de moins de 18 ans pour en faire une voix, sans exception prévue pour l'accord des parents. Un produit destiné aux moins de 18 ans demande leur accord écrit. Rien n'est dit d'une voix inventée pour un usage privé.
 
@@ -306,10 +331,76 @@ Mesuré sur les phrases qui ont servi au réglage : la bouche se ferme sur 90 à
 - [x] Yeux en relief et bouche peinte effacés, remplacés par un visage dessiné aux mêmes endroits, avec les 20 expressions. Le nez et les sourcils d'origine sont gardés.
 - [x] Squelette automatique, avec pouce et trois doigts : 37 os au lieu de 21
 - [x] Les huit animations de « another little boy », avec leur visage
+- [x] Frontières effacées sur les bras et les jambes : chaque bras, sous la manche, et chaque jambe, sous le short, est une seule forme d'une seule peau, avec `repaint`. Les mains restent séparées au poignet : rien ne se voit en réaliste, un petit trait reste en style Dessin. Validé par l'utilisateur.
+- [x] Bout blanc des chaussures redressé : Tripo l'avait peint droit devant alors que les pieds étaient ouverts de 17°. Son bord est maintenant en travers de chaque chaussure, telle que l'utilisateur l'a tournée.
+- [x] Chaussettes terminées par un talon rond et blanches jusqu'en bas : leur coupe se voyait dans la chaussure quand la cheville se pliait.
+- [x] Peau visible entre les jambes, à travers le short, dans « Saut » et « Atterrissage » : le bas du ventre est maintenant en retrait. L'entrejambe du short, peint en brun foncé par Tripo, a repris la couleur du tissu (short de 5 072 triangles au lieu de 1 344).
+- [x] Corps sans les habits refait d'une seule peau lisse, avec `body` : cou, épaules, torse et bassin, au lieu de sept morceaux qui s'enfonçaient les uns dans les autres. Il reste sous la tenue dans toutes les animations. En style Dessin, de tout petits points peuvent rester au raccord des membres, sous la manche et le short.
 
 Contrôlé : les pieds s'enfoncent de 0,4 unité au plus, dans la course, et restent au sol quand on déplace les chevilles et les genoux ou qu'on change les os des mains. Le GLB relu donne les mêmes points que l'app à 0,0001 unité près. Son ancienne marche et son ancien repos sont remplacés ; l'ancien script reste dans l'historique du projet.
 
-Limites : `heal` convient à une surface assez régulière, comme un visage. Le script prend 1 à 4 secondes, sur 10 permises. Une animation écrite avec des nombres fixes, comme celles de « another little boy », ne suit pas un squelette dont on déplace les chevilles.
+Limites : `heal` convient à une surface assez régulière, comme un visage. Le script prend 1 à 4 secondes. Une animation écrite avec des nombres fixes, comme celles de « another little boy », ne suit pas un squelette dont on déplace les chevilles.
+
+### « Alios Boy » : tenue, corps et squelette (à valider)
+
+- [x] 75 calques, rangés sous six grands : tête, corps, pull, short, chaussure gauche et chaussure droite. La capuche est rangée sous le pull.
+- [x] Mèches séparées une par une, cheveux ras à part, crâne fermé et couleur de peau dessous
+- [x] Corps d'une seule peau, raccordé au cou, aux poignets et aux jambes
+- [x] Squelette avec pouce et trois doigts, et quatre poses
+- [x] Pull peu étiré bras baissés : 1,8 % de sa surface est étirée plus de deux fois, sous l'aisselle. La capuche est passée de 7,4 % à 2,2 %.
+
+Contrôlé : `check` ne trouve aucun « Problème » ni aucun raccord qui s'ouvre dans les poses et les animations. Les pieds s'enfoncent de 0,43 unité au plus, dans la course, où les cheveux touchent aussi la capuche (0,3 unité). Le GLB relu donne les mêmes points que l'app. Pas encore regardé en style Dessin.
+
+Ajouté ensuite, à la demande de l'utilisateur :
+
+- [x] Pull : traces beiges et sombres effacées autour de la poche, des cordons, des poignets et dans la capuche ; poche et cordons d'une couleur unie
+- [x] Cheveux : couleur unie, et deux anneaux verts nets et droits sur chacune des 34 mèches, comme sur les images
+- [x] Un os à ressort par mèche, tenu à la racine : 34 os
+- [x] Visage redessiné aux mêmes endroits, avec les expressions de « boy »
+- [x] Chaussures redressées à la main par l'utilisateur : réglages gardés
+- [x] Les huit animations de « boy ». Dans « Saut » et « Atterrissage », il se penche moins et sa tête suit le buste, sinon elle entre dans la capuche.
+- [x] « Chute maîtrisée » (2,4 s, en boucle), demandée par l'utilisateur pour suivre « Saut » : jambe gauche tendue devant, droite pliée, bras en balancier, regard vers le sol. « Chute », où il se débat, est gardée.
+- [x] « Atterrissage maîtrisé » (0,9 s) : part exactement de « Chute maîtrisée » et finit exactement dans la pose du repos. Le pied droit se pose sur la pointe, sinon la cheville se plie trop et la jambe entre dans la chaussure.
+- [x] Chaussures repeintes d'après les images avec `paint` : tissu vert ; bout, semelle, languette, lacets et pastilles crème, à bords nets. Les zones sont écrites dans l'axe de chaque chaussure du modèle, donc avant le redressement fait à la main.
+- [x] Torse, bras et poignets du corps élargis. C'est le maximum trouvé sans traverser le pull sous les aisselles quand les bras descendent. Les jambes n'ont pas changé.
+- [x] Cordons de la capuche : un os à ressort chacun, avec `away`. Ils balancent dans les mouvements, rebondissent à la marche et se soulèvent dans les chutes. L'os est placé un peu devant le cordon, sinon il entraîne le pull.
+- [x] Capuche séparée des épaules, à la demande de l'utilisateur : une forme à part, coupée le long de son pli, rangée sous « pull » et tenue par la poitrine. Elle ne s'étire plus. Son dessous est arrondi et s'enfonce dans les épaules, qui sont fermées dessous : pas de jour quand les bras descendent.
+- [x] « Pousser » (3,2 s, en boucle, 40 unités parcourues), « Soulever » (3,4 s), « Porter » (3,3 s, en boucle, 72 unités parcourues), « Lancer » (1,6 s), « Objet trouvé » (3 s) et « Power-up » (3,6 s), sans objet ni effets. « Soulever » finit avec la caisse au-dessus de la tête, dans la pose où « Lancer » commence : ses bras étant courts, il se courbe, baisse la tête et plie les jambes, demandé par l'utilisateur. La caisse aurait environ 32 unités de large. « Porter » est une marche lourde dans cette même pose, où les mains gardent toujours le même écart. La caisse part à 0,68 s dans « Lancer ». « Objet trouvé » s'arrête main droite levée, comme dans Zelda. Pour lever un bras, ne pas trop monter l'épaule : au-delà d'environ 25°, la peau perce le pull.
+- [x] « Sprint » (0,47 s, 100 unités parcourues), en plus de « Course », d'après la course de Link enfant dans le remake d'« Ocarina of Time » : buste penché, poings bas devant puis loin derrière, épaules qui plongent, mèches couchées par le vent. Garder au moins 12 unités entre la hanche et la cheville quand le pied passe sous le corps, sinon le genou traverse la semelle. « Course » avait ce défaut, corrigé.
+- [x] Ombre des mèches effacée du front : elle se voyait quand elles se soulèvent.
+
+Son fichier Tripo contient une image de relief : une zone repeinte doit prendre sa couleur à un endroit plat de cette image, sinon elle est éclairée de travers (`brightest`, dans `src/cut.ts`).
+
+### « Grand sister » : tenue, mains, visage et cheveux (à valider)
+
+- [x] 47 calques : tête (visage, oreilles, cheveux, bandeau), corps (mains, jambes), pull (capuche, cordons), jupe, chaussettes et chaussures (lacets)
+- [x] Corps d'une seule peau, crâne fermé sous les cheveux, jambes d'une seule couleur, chaussettes à bout rond
+- [x] Mains refaites avec `body` : trois doigts et un pouce, demandés par l'utilisateur, car Tripo en fait toujours quatre et un pouce. Deux os par doigt, comme les autres personnages.
+- [x] Textures : bandeau redessiné, traces effacées sur le pull, les manches, la jupe et les chaussettes, chaussures repeintes à bords nets
+- [x] Visage redessiné aux mêmes endroits, avec les expressions de « Alios Boy ». Le nez et les sourcils en relief d'origine sont gardés.
+- [x] Cheveux : une seule coiffure et 13 os à ressort. Près du bandeau, ils restent sur la tête (`hold`), donc aucun vide ne s'ouvre. Cordons souples aussi. Raidis ensuite, à la demande de l'utilisateur : l'écart passe de 1,7 à 0,3 unité dans la marche, et de 9 à 5,6 au plus dans le saut.
+- [x] Nœud du bandeau : un os à ressort raide par boucle, le milieu reste sur la tête.
+- [x] Oreilles refaites avec `body`, rondes avec un creux, à la même place. Celles de Tripo passaient sous la ligne des cheveux, qui leur coupait le haut ; `heal` lisse d'abord le côté de la tête.
+- [x] Crâne rond, demandé par l'utilisateur : la peau continue sous les cheveux en une boule de la taille de la tête, dans la suite du front, des tempes et de la nuque. Il remplace un bout arrondi trop court, qui faisait une bosse derrière. Le bandeau est décollé de 0,3 unité, car la peau le traversait aux tempes.
+- [x] Chaussures redressées à la main par l'utilisateur : réglages gardés
+- [x] Jupe : elle reste surtout sur le bassin, et son devant se soulève avec la cuisse, juste assez pour passer dessus.
+- [x] Nez d'une seule couleur : Tripo l'avait peint vu de face, donc l'orange débordait sur la joue et laissait un côté brun. La peau autour est nettoyée avec `repaint`.
+- [x] Les 17 animations de « Alios Boy », adaptées : pieds plus écartés, semelles à ses mesures, vent et power-up dans la coiffure. Dans « Soulever », « Porter » et « Lancer », les mains sont plus écartées pour passer autour des cheveux : la caisse aurait environ 43 unités de large, au lieu de 32.
+
+Contrôlé : `check` ne trouve aucun « Problème », dans les poses et les animations. Les pieds s'enfoncent de 0,5 unité au plus, dans la course. La silhouette diffère de l'original de 0,15 % au plus, hors mains. Le GLB relu donne les mêmes points que l'app, dans les 17 animations. Bras levés à la verticale, un point de peau peut se voir contre la capuche. Pas encore regardé en style Dessin.
+
+`close` avec un nombre ou une boule ferme toutes les ouvertures qui conviennent, y compris celle du visage : donner un critère sur `z` pour ne fermer que le crâne. Le bord du crâne ne doit pas toucher cette ouverture, sinon les deux n'en font qu'une et la boule recouvre le visage.
+
+### Créer le modèle depuis l'app (idée de l'utilisateur, mise de côté à sa demande)
+
+Envoyer les vues du projet à un générateur, choisir le genre de modèle, recevoir le GLB, puis faire la préparation habituelle : tenue, corps, squelette, visage. Chaque création coûte de l'argent : toujours demander l'accord avant.
+
+Lu dans les documentations le 24 décembre 2026 :
+
+- **Tripo** : `POST https://openapi.tripo3d.ai/v3/generation/multiview-to-model`, clé `Bearer`, images envoyées par `/v3/files`. Vues nommées `front`, `left`, `back`, `right` : la face et une autre au moins. Paiement à l'usage, sans abonnement : 0,30 $ (H3.1) ou 0,40 $ (H3.5) avec texture. H3.1 permet `smart_low_poly`, pour 0,10 $ de plus. Résultat gardé 7 jours.
+- **Meshy** : une à quatre images, la face en premier. L'API demande un abonnement Pro ; 30 crédits avec texture. Résultat gardé 3 jours. Son API v1 s'arrête le 15 mars 2027 : utiliser la v2.
+- **MCP** : Meshy en a un en ligne (`https://mcp.meshy.ai/mcp`), mais il ne lit pas les images du PC directement. Celui de Tripo trouvé sur GitHub passe par Blender et n'accepte qu'une image.
+- **Conseil** : relier l'API de Tripo directement à l'app, comme les voix, avec un outil MCP pour Claude.
 
 ### Laissé de côté pour l'instant
 
@@ -334,7 +425,7 @@ Décor, musique, vidéo, génération des vues manquantes, sculpture des surface
 - En style Dessin, les deux lumières totalisent 1 à la force 100 %, pour que les zones éclairées aient exactement la couleur du script.
 - `ToonMaterial` ne convertit pas les couleurs d'une texture : il lui faut le format `rgba8unorm-srgb`. `Material3D` les convertit lui-même : il lui faut `rgba8unorm`. `src/viewport.ts` garde donc une texture par style.
 - PixiJS 8.24 confond l'avant et l'arrière des triangles à deux côtés dans une image (`render`, export, vignette), si une forme est transparente. `src/viewport.ts` corrige leur sens à chaque changement de cible.
-- Un modèle de générateur peut avoir la couleur des vêtements peinte sur la peau cachée dessous : reprendre cette zone avec `take` et une `color`.
+- Un modèle de générateur peut avoir la couleur des vêtements peinte sur la peau cachée dessous : l'effacer avec `repaint`. Une autre forme d'une seule couleur (`take` avec `color`) laisse une frontière qui se voit quand le membre se plie.
 - `take` ferme un trou avec un couvercle plat. Si le bord n'est pas plat (mèche, oreille, cheveux), le couvercle peut dépasser : donner à `close` un point à l'intérieur.
 - `folds` suppose des plis marqués. Un modèle très lisse, où la tenue se fond dans la peau, demandera des lignes tracées avec `cut`.
 - Un modèle importé garde ses normales : à une arête vive, le contour peut laisser un petit trou.

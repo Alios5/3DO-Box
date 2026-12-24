@@ -1,6 +1,6 @@
 // Takes an imported model apart: its separate pieces, flat cuts, closed holes and thick clothes.
 import { cross, ears, sub, weld, type Vec3 } from './mesh.ts';
-import type { Part, Surface } from './shapes.ts';
+import type { Pale, Part, Picture, Surface } from './shapes.ts';
 
 /** A corner of a triangle always comes with its place on the image, and its colour if it has one. */
 type Skinned = Pick<Part, 'positions' | 'normals' | 'indices' | 'color' | 'surface'>;
@@ -37,9 +37,11 @@ const TOUCH = 1e-4;
 const MAX_PASSES = 8;
 const MAX_REFINED = 300_000;
 
+const rgb = (color: string) => [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16) / 255) as Vec3;
+
 /** The colour of a vertex as displayed, each channel from 0 to 1. */
 export function colorAt({ color, surface }: Pick<Part, 'color' | 'surface'>, i: number): Vec3 {
-  const tint = [1, 3, 5].map((at) => parseInt((surface?.tint ?? color).slice(at, at + 2), 16) / 255) as Vec3;
+  const tint = rgb(surface?.tint ?? color);
   if (!surface) return tint;
   const { uvs, colors, pixels } = surface;
   let at = -1;
@@ -205,18 +207,18 @@ export function refine<T extends Skinned>(source: T, curve: Curve, detail: numbe
   for (let pass = 0; pass < MAX_PASSES; pass++) {
     const { positions: p, indices } = mesh;
     const first = weld(p);
-    const at = (i: number) => curve(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]);
-    const heights = new Float64Array(p.length / 3).map((_, i) => at(first[i]));
+    // The curve of a script can be slow: it is asked once for each place.
+    const heights = new Float64Array(p.length / 3);
+    for (let i = 0; i < heights.length; i++) if (first[i] === i) heights[i] = curve(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]);
     const splits = new Map<number, boolean>();
     const long = (i: number, j: number) => {
       const [a, b] = [Math.min(first[i], first[j]), Math.max(first[i], first[j])];
       const key = a * heights.length + b;
       let split = splits.get(key);
       if (split === undefined) {
-        const [q, r] = [a, b].map((v): Vec3 => [p[v * 3], p[v * 3 + 1], p[v * 3 + 2]]);
-        const length = Math.hypot(...sub(r, q));
-        const middle = () => Math.abs(curve((q[0] + r[0]) / 2, (q[1] + r[1]) / 2, (q[2] + r[2]) / 2));
-        split = length > detail && (heights[a] * heights[b] <= 0 || Math.min(Math.abs(heights[a]), Math.abs(heights[b])) < length || middle() < length);
+        const [x, y, z, u, v, w] = [p[a * 3], p[a * 3 + 1], p[a * 3 + 2], p[b * 3], p[b * 3 + 1], p[b * 3 + 2]];
+        const length = Math.sqrt((u - x) ** 2 + (v - y) ** 2 + (w - z) ** 2);
+        split = length > detail && (heights[a] * heights[b] <= 0 || Math.min(Math.abs(heights[a]), Math.abs(heights[b])) < length || Math.abs(curve((x + u) / 2, (y + v) / 2, (z + w) / 2)) < length);
         splits.set(key, split);
       }
       return split;
@@ -228,10 +230,10 @@ export function refine<T extends Skinned>(source: T, curve: Curve, detail: numbe
       if (place === undefined) places.set(v, (place = out.copy(mesh, v)));
       return place;
     };
-    const middles = new Map<string, number>();
+    const middles = new Map<number, number>();
     const middle = (i: number, j: number) => {
       const [a, b] = first[i] < first[j] ? [i, j] : [j, i];
-      const key = `${a},${b}`;
+      const key = a * heights.length + b;
       let place = middles.get(key);
       if (place === undefined) {
         place = out.copy(mesh, a);
@@ -317,18 +319,9 @@ function sheet(points: Vec3[], up: Vec3) {
   };
 }
 
-/**
- * Takes a drawing off a surface, such as the eyes or the mouth of a face: where `marks` is positive, the skin
- * around comes and meets, with its colours and its form. The image cannot be changed for one shape alone, so
- * its colours go to the points of the surface instead, which has to be fine enough for them.
- */
-export function heal<T extends Skinned>(source: T, marks: Curve, detail: number): T {
-  const mesh = refine(source, () => 0, detail);
-  const { positions: p, normals, indices, surface } = mesh;
-  const count = p.length / 3;
-  const first = weld(p);
-  const hidden = Uint8Array.from({ length: count }, (_, i) => (marks(p[first[i] * 3], p[first[i] * 3 + 1], p[first[i] * 3 + 2]) > 0 ? 1 : 0));
-  if (!hidden.includes(0)) throw new Error('"heal" couvre toute la forme : il faut un peu de peau autour.');
+/** The points next to each hidden one, and how to fill the hidden ones with values from around them. */
+function spreading(indices: Uint32Array, first: Uint32Array, hidden: Uint8Array) {
+  const count = hidden.length;
   const near = new Map<number, Set<number>>();
   for (let t = 0; t < indices.length; t++) {
     const [a, b] = [first[indices[t]], first[indices[t % 3 === 2 ? t - 2 : t + 1]]];
@@ -364,13 +357,170 @@ export function heal<T extends Skinned>(source: T, marks: Curve, detail: number)
         let sum = 0;
         for (let n = 0; n < from.length; n++) sum += values[from[n] * size + k];
         // A step a little too long gets there much sooner.
-        const step = (sum / from.length - values[i * size + k]) * 1.7;
+        const step = (sum / from.length - values[i * size + k]) * 1.85;
         values[i * size + k] += step;
         change = Math.max(change, Math.abs(step));
       }
     }
     for (let i = 0; i < count; i++) if (hidden[i] && first[i] !== i) values.copyWithin(i * size, first[i] * size, first[i] * size + width);
   };
+  return { around, spread };
+}
+
+/** The light that each vertex sends back, its image included. */
+function lights(surface: Surface, count: number): Float32Array {
+  const plain = { color: '#ffffff', surface: { ...surface, tint: '#ffffff', colors: undefined } };
+  const colors = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    colorAt(plain, i).forEach((v, k) => (colors[i * 4 + k] = linear(v) * (surface.colors ? surface.colors[i * 4 + k] : 1)));
+    colors[i * 4 + 3] = surface.colors ? surface.colors[i * 4 + 3] : 1;
+  }
+  return colors;
+}
+
+/** How far from flat a spot of the image of relief may be, out of 255. */
+const FLAT = 5;
+
+/**
+ * The brightest even spot of an image: where it is, and the light it sends back. With the image of relief, the
+ * spot is also flat, or what takes its colour would be lit as if it leaned.
+ */
+export function brightest({ width, height, data }: Picture, relief?: Picture): Pale {
+  if (relief && (relief.width !== width || relief.height !== height)) relief = undefined;
+  let [best, at] = [-1, 0];
+  for (let y = 1; y < height - 1; y++) for (let x = 1; x < width - 1; x++) {
+    let least = 255;
+    for (let i = 0; i < 9 && least > best; i++) {
+      const p = ((y + Math.floor(i / 3) - 1) * width + x + (i % 3) - 1) * 4;
+      least = Math.min(least, data[p], data[p + 1], data[p + 2]);
+      if (relief && (Math.abs(relief.data[p] - 128) > FLAT || Math.abs(relief.data[p + 1] - 128) > FLAT)) least = -1;
+    }
+    if (least > best) [best, at] = [least, y * width + x];
+  }
+  if (best < 0 && relief) return brightest({ width, height, data });
+  return { u: ((at % width) + 0.5) / width, v: (Math.floor(at / width) + 0.5) / height, light: [0, 1, 2].map((k) => Math.max(0.01, linear(data[at * 4 + k] / 255))) };
+}
+
+const pales = new WeakMap<Picture, Pale>();
+/** The same spot for every shape that wears this image: it takes a while to find. */
+function paleOf({ pale }: Surface, pixels: Picture): Pale {
+  const found = pale ?? pales.get(pixels) ?? brightest(pixels);
+  pales.set(pixels, found);
+  return found;
+}
+
+/**
+ * Takes a colour off a surface where `marks` is positive, and leaves its form alone: for a shadow painted along
+ * a limb. Colours don't go through the seams, which part the surface with a sharp edge. The image stays on
+ * everything else: only what is painted again moves to a pale spot of it, and gets one colour per point.
+ */
+export function repaint<T extends Skinned>(source: T, marks: Curve, detail: number, seams: (Plane | Curve)[] = []): T {
+  let cells = [source];
+  for (const seam of seams) {
+    cells = cells.flatMap((cell) => {
+      if (typeof seam !== 'function') return [clip(cell, seam), clip(cell, { at: seam.at, towards: seam.towards.map((v) => -v) as Vec3 })];
+      const fine = refine(cell, seam, detail);
+      return [clip(fine, seam), clip(fine, (x, y, z) => -seam(x, y, z))];
+    }).filter((cell) => cell.indices.length);
+  }
+  const pale = source.surface?.pixels && source.surface.uvs && paleOf(source.surface, source.surface.pixels);
+  let seen = false;
+  const [positions, normals, uvs, colors, indices]: number[][] = [[], [], [], [], []];
+  for (const cell of cells) {
+    const mesh = refine(cell, (x, y, z) => Math.min(0, marks(x, y, z)), detail);
+    const { positions: p, surface } = mesh;
+    const count = p.length / 3;
+    const first = weld(p);
+    const hidden = Uint8Array.from({ length: count }, (_, i) => (marks(p[first[i] * 3], p[first[i] * 3 + 1], p[first[i] * 3 + 2]) > 0 ? 1 : 0));
+    seen ||= hidden.includes(0);
+    const light = surface ? lights(surface, count) : new Float32Array(count * 4);
+    // Whatever has nothing around to take a colour from keeps its own.
+    const known = Float32Array.from(hidden, (v) => 1 - v);
+    const { spread } = spreading(mesh.indices, first, hidden);
+    spread(light, 4, 3);
+    spread(known, 1, 1);
+    const places = new Map<number, number>();
+    for (let t = 0; t < mesh.indices.length; t += 3) {
+      const corners = mesh.indices.subarray(t, t + 3);
+      const again = corners.some((v) => hidden[v] && known[v] > 0.5);
+      for (const v of corners) {
+        const key = v * 2 + (again ? 1 : 0);
+        let place = places.get(key);
+        if (place === undefined) {
+          places.set(key, (place = positions.length / 3));
+          for (let k = 0; k < 3; k++) {
+            positions.push(p[v * 3 + k]);
+            normals.push(mesh.normals[v * 3 + k]);
+          }
+          if (surface?.uvs) {
+            // Not all at the very same spot, or the other images of the material would have no direction there.
+            const { width, height } = surface.pixels ?? { width: 1, height: 1 };
+            if (again && pale) uvs.push(pale.u + (p[v * 3] - p[v * 3 + 2]) / 200 / width, pale.v + p[v * 3 + 1] / 200 / height);
+            else uvs.push(surface.uvs[v * 2], surface.uvs[v * 2 + 1]);
+          }
+          for (let k = 0; k < 4; k++) {
+            if (again) colors.push(k < 3 && pale ? light[v * 4 + k] / pale.light[k] : light[v * 4 + k]);
+            else colors.push(surface?.colors ? surface.colors[v * 4 + k] : 1);
+          }
+        }
+        indices.push(place);
+      }
+    }
+  }
+  if (!seen) throw new Error('"repaint" couvre toute la forme : il faut un peu de peau autour.');
+  const { surface } = source;
+  return {
+    ...source, positions: new Float32Array(positions), normals: new Float32Array(normals), indices: new Uint32Array(indices),
+    surface: surface && { ...surface, uvs: surface.uvs && new Float32Array(uvs), colors: new Float32Array(colors) },
+  };
+}
+
+/**
+ * Gives a colour of its own to a whole surface, or to the places where `where` is positive, with a sharp edge:
+ * the stripes of a lock of hair, or a logo. As for `repaint`, the rest keeps its image.
+ */
+export function paint<T extends Skinned>(source: T, color: string, where: Curve | undefined, detail: number): T {
+  const fine = where && refine(source, where, detail);
+  const cells: [T, boolean][] = fine ? [[clip(fine, (x, y, z) => -where(x, y, z)), false], [clip(fine, where), true]] : [[source, true]];
+  const old = source.surface;
+  const pale = old?.pixels && old.uvs && paleOf(old, old.pixels);
+  const tint = rgb(old?.tint ?? '#ffffff').map(linear);
+  const light = rgb(color).map((v, k) => linear(v) / Math.max(1e-4, pale ? pale.light[k] * tint[k] : tint[k]));
+  const { width, height } = old?.pixels ?? { width: 1, height: 1 };
+  const [positions, normals, uvs, colors, indices]: number[][] = [[], [], [], [], []];
+  for (const [{ positions: p, normals: n, indices: list, surface }, mine] of cells) {
+    const start = positions.length / 3;
+    for (const v of p) positions.push(v);
+    for (const v of n) normals.push(v);
+    for (const v of list) indices.push(start + v);
+    for (let i = 0; i < p.length / 3; i++) {
+      if (surface?.uvs) {
+        if (mine && pale) uvs.push(pale.u + (p[i * 3] - p[i * 3 + 2]) / 200 / width, pale.v + p[i * 3 + 1] / 200 / height);
+        else uvs.push(surface.uvs[i * 2], surface.uvs[i * 2 + 1]);
+      }
+      if (mine) colors.push(...light, 1);
+      else for (let k = 0; k < 4; k++) colors.push(surface?.colors ? surface.colors[i * 4 + k] : 1);
+    }
+  }
+  return {
+    ...source, positions: new Float32Array(positions), normals: new Float32Array(normals), indices: new Uint32Array(indices),
+    surface: old && { ...old, uvs: old.uvs && new Float32Array(uvs), colors: new Float32Array(colors) },
+  };
+}
+
+/**
+ * Takes a drawing off a surface, such as the eyes or the mouth of a face: where `marks` is positive, the skin
+ * around comes and meets, with its colours and its form. The image cannot be changed for one shape alone, so
+ * its colours go to the points of the surface instead, which has to be fine enough for them.
+ */
+export function heal<T extends Skinned>(source: T, marks: Curve, detail: number): T {
+  const mesh = refine(source, () => 0, detail);
+  const { positions: p, normals, indices, surface } = mesh;
+  const count = p.length / 3;
+  const first = weld(p);
+  const hidden = Uint8Array.from({ length: count }, (_, i) => (marks(p[first[i] * 3], p[first[i] * 3 + 1], p[first[i] * 3 + 2]) > 0 ? 1 : 0));
+  if (!hidden.includes(0)) throw new Error('"heal" couvre toute la forme : il faut un peu de peau autour.');
+  const { around, spread } = spreading(indices, first, hidden);
 
   // The form: each place gets the smoothest surface that passes through its edge.
   const [positions, facing] = [p.slice(), normals.slice()];
@@ -417,12 +567,7 @@ export function heal<T extends Skinned>(source: T, marks: Curve, detail: number)
   const healed = { ...mesh, positions, normals: facing };
   if (!surface) return healed;
 
-  const plain = { color: '#ffffff', surface: { ...surface, tint: '#ffffff', colors: undefined } };
-  const colors = new Float32Array(count * 4);
-  for (let i = 0; i < count; i++) {
-    colorAt(plain, i).forEach((v, k) => (colors[i * 4 + k] = linear(v) * (surface.colors ? surface.colors[i * 4 + k] : 1)));
-    colors[i * 4 + 3] = surface.colors ? surface.colors[i * 4 + 3] : 1;
-  }
+  const colors = lights(surface, count);
   spread(colors, 4, 3);
   return { ...healed, surface: { ...surface, colors, pixels: undefined, bare: true } };
 }
@@ -477,7 +622,7 @@ export function clip<T extends Skinned>(source: T, side: Plane | Curve): T {
 }
 
 /** The edges of a surface that have no neighbour, as pairs of vertices in the direction of their triangle. */
-function openEdges({ positions, indices }: Skinned, first = weld(positions)): { a: number; b: number; inside: number }[] {
+export function openEdges({ positions, indices }: Skinned, first = weld(positions)): { a: number; b: number; inside: number }[] {
   const count = positions.length / 3;
   const ways = new Map<number, number>();
   const visit = (each: (a: number, b: number, t: number, k: number) => void) => {
@@ -499,12 +644,79 @@ function openEdges({ positions, indices }: Skinned, first = weld(positions)): { 
 }
 export const countOpenEdges = (part: Skinned) => openEdges(part).length;
 
+/** A ball, or an egg, that a surface goes on into. */
+export interface Ball { center: Vec3; radius: Vec3 }
+/** Says from the middle of a hole whether to close it, how long its rounded end is, or which ball it goes on into. */
+export type Closing = (x: number, y: number, z: number) => boolean | number | Ball;
+/** How many rows of triangles a rounded end has. */
+const DOME_ROWS = 8;
+/** How many rows of triangles there are up to the top of a ball, and the part of the way taken to settle on it. */
+const BALL_ROWS = 24, SETTLED = 0.55;
+
+/**
+ * The points of a surface that goes from an edge on to a ball, and the way they face, row by row for each point of
+ * the edge. It leaves the edge with the slope of the skin there, whatever the form of the edge, then settles on
+ * the ball: a skull that goes on from the forehead, the temples and the nape.
+ */
+function ontoBall(edge: Vec3[], facing: Vec3[], up: Vec3, { center, radius }: Ball): { at: Vec3; normal: Vec3 }[][] {
+  const count = edge.length;
+  const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const unit = (v: Vec3) => { const l = Math.hypot(...v) || 1; return v.map((c) => c / l) as Vec3; };
+  const ways = edge.map((q) => {
+    const from = q.map((c, k) => (c - center[k]) / radius[k]) as Vec3;
+    const far = Math.hypot(...from) || 1;
+    const start = from.map((c) => c / far) as Vec3;
+    const angle = Math.acos(Math.max(-1, Math.min(1, dot(start, up))));
+    // The direction to leave in, along the ball.
+    return { far, start, angle, side: unit(up.map((c, k) => c - start[k] * dot(start, up)) as Vec3) };
+  });
+  // How fast the skin goes away from the ball there, evened out along the edge: its small bumps stop at the edge.
+  let slopes = ways.map(({ far, start, angle, side }, i) => {
+    const along = side.reduce((sum, c, k) => sum + c * radius[k] * facing[i][k], 0) * angle * far;
+    const out = start.reduce((sum, c, k) => sum + c * radius[k] * facing[i][k], 0);
+    return Math.max(-angle, Math.min(angle, -along / Math.max(1e-3, out)));
+  });
+  const reach = Math.max(1, Math.round(count / 40));
+  for (let round = 0; round < 3; round++) {
+    slopes = slopes.map((_, i) => {
+      let sum = 0;
+      for (let k = -reach; k <= reach; k++) sum += slopes[(i + k + count * reach) % count];
+      return sum / (2 * reach + 1);
+    });
+  }
+  const grid = ways.map(({ far, start, angle, side }, i) => Array.from({ length: BALL_ROWS + 1 }, (_, row): Vec3 => {
+    if (!row) return edge[i];
+    const t = row / BALL_ROWS, u = Math.min(1, t / SETTLED);
+    const size = 1 + (far - 1) * (1 - u) ** 2 * (1 + 2 * u) + slopes[i] * SETTLED * u * (1 - u) ** 2;
+    const [c, s] = [Math.cos(angle * t), Math.sin(angle * t)];
+    return center.map((m, k) => m + radius[k] * size * (row === BALL_ROWS ? up[k] : start[k] * c + side[k] * s)) as Vec3;
+  }));
+  // Lit like the ball, leaning with the slope of the way up. The triangles themselves are too thin along the edge to say it.
+  const leaning = (line: Vec3[], row: number) => {
+    const n = unit(line[row].map((c, k) => (c - center[k]) / radius[k] ** 2) as Vec3);
+    if (row === BALL_ROWS) return n;
+    const way = unit(sub(line[row + 1], line[Math.max(0, row - 1)]));
+    return unit(n.map((c, k) => c - way[k] * dot(n, way)) as Vec3);
+  };
+  return grid.map((line, i) => {
+    // What the skin has of its own at the edge, such as a small bump, fades away on the ball.
+    const own = sub(facing[i], leaning(line, 0));
+    return line.map((at, row) => {
+      const left = Math.max(0, 1 - row / BALL_ROWS / SETTLED) ** 2;
+      return { at, normal: row ? unit(leaning(line, row).map((c, k) => c + own[k] * left) as Vec3) : facing[i] };
+    });
+  });
+}
+
 /**
  * Closes the holes with a surface of their own, in the colour found around it: all of them, or those whose
  * middle suits `which`. Given a point, each hole is closed by a cone to that point instead of a flat lid,
- * which would show through the surface when the edge of the hole is not flat.
+ * which would show through the surface when the edge of the hole is not flat. When `which` gives a number, the
+ * surface goes on into a rounded end of that length, such as the heel of a sock. Where the edge is higher than that,
+ * it goes straight down to the middle instead, such as a shoulder down to the neck. When it gives a ball, the
+ * surface goes on into that ball.
  */
-export function closeHoles<T extends Skinned>(source: T, how?: Vec3 | ((x: number, y: number, z: number) => boolean)): T {
+export function closeHoles<T extends Skinned>(source: T, how?: Vec3 | Closing): T {
   const which = typeof how === 'function' ? how : undefined;
   const centre = Array.isArray(how) ? how : undefined;
   const { positions: p, indices } = source;
@@ -514,7 +726,7 @@ export function closeHoles<T extends Skinned>(source: T, how?: Vec3 | ((x: numbe
   if (!next.size) return source;
 
   // Follows the edges, and sets a loop aside each time the path comes back on itself.
-  const loops: { a: number; inside: number }[][] = [];
+  const loops: { a: number; b: number; inside: number }[][] = [];
   for (const start of next.keys()) {
     let path: { a: number; b: number; inside: number }[] = [];
     let at = start;
@@ -540,10 +752,9 @@ export function closeHoles<T extends Skinned>(source: T, how?: Vec3 | ((x: numbe
     // The lid turns the other way, for its edges to meet those of the surface.
     const ring = loop.toReversed();
     const points = ring.map(({ a }): Vec3 => [p[a * 3], p[a * 3 + 1], p[a * 3 + 2]]);
-    if (which) {
-      const [x, y, z] = [0, 1, 2].map((k) => points.reduce((sum, q) => sum + q[k], 0) / points.length);
-      if (!which(x, y, z)) continue;
-    }
+    const middle = [0, 1, 2].map((k) => points.reduce((sum, q) => sum + q[k], 0) / points.length) as Vec3;
+    const end = which ? which(...middle) : true;
+    if (!end) continue;
     const normal: Vec3 = [0, 0, 0];
     points.forEach((q, i) => {
       const r = points[(i + 1) % points.length];
@@ -552,17 +763,69 @@ export function closeHoles<T extends Skinned>(source: T, how?: Vec3 | ((x: numbe
     const size = Math.hypot(...normal);
     if (size < 1e-9) continue;
     const n = normal.map((v) => v / size) as Vec3;
+    // One place on the image for the whole lid: the most usual colour just inside the edge.
+    const shades = ring.map(({ inside }) => colorAt(source, inside));
+    const mean = [0, 1, 2].map((k) => shades.map((s) => s[k]).sort((a, b) => a - b)[shades.length >> 1]);
+    const away = (s: Vec3) => s.reduce((sum, c, k) => sum + Math.abs(c - mean[k]), 0);
+    const usual = shades.reduce((best, s, i) => (away(s) < away(shades[best]) ? i : best), 0);
+    const { inside } = ring[usual];
+    const ball = typeof end === 'object' ? end : undefined;
+    if (ball && !([ball.center, ball.radius].every((v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)) && ball.radius.every((r) => r > 0))) {
+      throw new Error('La boule de "close" vaut { center: [x, y, z], radius: [rx, ry, rz] }.');
+    }
+    if (ball || typeof end === 'number') {
+      // Painted again, the edge has its colours on its points: they fade into one towards the tip, instead of making streaks.
+      const uvs = source.surface?.uvs;
+      const painted = (v: number) => !uvs || source.surface?.bare || [0, 1].every((k) => Math.abs(uvs[v * 2 + k] - uvs[ring[usual].a * 2 + k]) < 0.002);
+      const fades = Boolean(source.surface?.colors) && ring.every(({ a }) => painted(a));
+      // Each edge goes down to the tip in a strip of its own, with its two places on the image.
+      const rows = ball ? BALL_ROWS : DOME_ROWS;
+      const of = (list: Float32Array, v: number): Vec3 => [list[v * 3], list[v * 3 + 1], list[v * 3 + 2]];
+      const grid = ball && ontoBall(loop.map(({ a }) => of(p, a)), loop.map(({ a }) => of(source.normals, a)), n, ball);
+      const strip = (v: number, i: number) => {
+        if (grid) return grid[i % loop.length].map(({ at, normal }, row) => {
+          const place = out.copy(source, v);
+          if (!row) return place;
+          // One colour over the ball itself, or the shades of the edge would meet in a star at the top.
+          const part = Math.min(1, row / rows / SETTLED);
+          if (fades) out.blend(place, source, ring[usual].a, part * part * (3 - 2 * part));
+          out.set(place, at, normal);
+          return place;
+        });
+        const long = end as number;
+        const from = sub([p[v * 3], p[v * 3 + 1], p[v * 3 + 2]], middle);
+        // The edge may go up and down, as around a skull: every strip leaves from its own height.
+        const high = from[0] * n[0] + from[1] * n[1] + from[2] * n[2];
+        const out3 = from.map((d, i) => d - n[i] * high);
+        const wide = Math.hypot(...out3) || 1;
+        const rise = Math.abs(long - high) < 1e-3 ? 1e-3 : long - high;
+        return Array.from({ length: DOME_ROWS + 1 }, (_, row) => {
+          const place = out.copy(source, v);
+          if (!row) return place;
+          if (fades) out.blend(place, source, ring[usual].a, row / DOME_ROWS);
+          const [c, s] = [Math.cos((row / DOME_ROWS) * Math.PI / 2), row === DOME_ROWS ? 1 : Math.sin((row / DOME_ROWS) * Math.PI / 2)];
+          const across = row === DOME_ROWS ? 0 : c;
+          const drop = rise < 0;
+          const way = n.map((k, i) => (drop ? (row === DOME_ROWS ? 0 : (out3[i] / wide) * rise) + k * wide : (out3[i] / wide) * (across / wide) + k * (s / rise)));
+          const length = Math.hypot(...way);
+          out.set(place, middle.map((m, i) => m + out3[i] * across + n[i] * (high + rise * (drop ? 1 - across : s))), way.map((k) => k / length));
+          return place;
+        });
+      };
+      for (const [i, { a, b }] of loop.entries()) {
+        const [from, to] = [strip(a, i), strip(b, i + 1)];
+        for (let row = 0; row < rows; row++) {
+          out.indices.push(to[row], from[row], from[row + 1]);
+          if (row < rows - 1) out.indices.push(to[row], from[row + 1], to[row + 1]);
+        }
+      }
+      continue;
+    }
     const side = cross(Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], n);
     const width = Math.hypot(...side);
     const u = side.map((v) => v / width) as Vec3;
     const v = cross(n, u);
     const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-
-    // One place on the image for the whole lid: the most usual colour just inside the edge.
-    const shades = ring.map(({ inside }) => colorAt(source, inside));
-    const mean = [0, 1, 2].map((k) => shades.map((s) => s[k]).sort((a, b) => a - b)[shades.length >> 1]);
-    const away = (s: Vec3) => s.reduce((sum, c, k) => sum + Math.abs(c - mean[k]), 0);
-    const { inside } = ring[shades.reduce((best, s, i) => (away(s) < away(shades[best]) ? i : best), 0)];
 
     const add = (point: Vec3, facing = n) => {
       const place = out.copy(source, inside);
@@ -582,8 +845,8 @@ export function closeHoles<T extends Skinned>(source: T, how?: Vec3 | ((x: numbe
     const lid = points.length > MAX_LOOP ? null : ears(points.map((q) => [dot(q, u), dot(q, v)]));
     if (lid) for (const triangle of lid) out.indices.push(...triangle.map((i) => places[i]));
     else {
-      const middle = add([0, 1, 2].map((k) => points.reduce((sum, q) => sum + q[k], 0) / points.length) as Vec3);
-      places.forEach((place, i) => out.indices.push(middle, place, places[(i + 1) % places.length]));
+      const centre = add(middle);
+      places.forEach((place, i) => out.indices.push(centre, place, places[(i + 1) % places.length]));
     }
   }
   return out.done(source);
@@ -601,6 +864,34 @@ function facings({ positions, normals }: Skinned): Float64Array {
     const at = first[(i / 3) | 0] * 3;
     return sums[at + (i % 3)] / (Math.hypot(sums[at], sums[at + 1], sums[at + 2]) || 1);
   });
+}
+
+/**
+ * Shades part of a surface from its own triangles alone. A limb taken from a model keeps, where a garment touched
+ * it, the shading of the fold between the two. `where` says how much to change it, from 0 to 1.
+ */
+export function soften<T extends Skinned>(source: T, where: Curve): T {
+  const { positions: p, indices } = source;
+  const first = weld(p);
+  const sums = new Float64Array(p.length);
+  for (let t = 0; t < indices.length; t += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => first[indices[t + k]] * 3);
+    const at = (i: number): Vec3 => [p[i], p[i + 1], p[i + 2]];
+    // As long as the triangle is large: the small ones along a fold weigh little.
+    const n = cross(sub(at(b), at(a)), sub(at(c), at(a)));
+    for (const v of [a, b, c]) for (let k = 0; k < 3; k++) sums[v + k] += n[k];
+  }
+  const normals = source.normals.slice();
+  for (let i = 0; i < p.length / 3; i++) {
+    const at = first[i] * 3;
+    const amount = Math.max(0, Math.min(1, where(p[at], p[at + 1], p[at + 2])));
+    const size = Math.hypot(sums[at], sums[at + 1], sums[at + 2]);
+    if (!amount || !size) continue;
+    const n = [0, 1, 2].map((k) => normals[i * 3 + k] * (1 - amount) + (sums[at + k] / size) * amount);
+    const length = Math.hypot(...n) || 1;
+    for (let k = 0; k < 3; k++) normals[i * 3 + k] = n[k] / length;
+  }
+  return { ...source, normals };
 }
 
 /** Moves a surface along the way it faces, to lay it over another one. */
